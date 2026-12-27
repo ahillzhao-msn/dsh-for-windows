@@ -1,7 +1,7 @@
 # DSH for Windows
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release workflow](https://github.com/ahillzhao-msn/dsh-windows/actions/workflows/dsh-for-windows-release.yml/badge.svg)](https://github.com/ahillzhao-msn/dsh-windows/actions/workflows/dsh-for-windows-release.yml)
+[![Release workflow](https://github.com/ahillzhao-msn/dsh-for-windows/actions/workflows/dsh-for-windows-release.yml/badge.svg)](https://github.com/ahillzhao-msn/dsh-for-windows/actions/workflows/dsh-for-windows-release.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6.svg)](#requirements)
 
 > **A Rust/Tauri refactor of the DSH desktop shell for Windows, built on DeepSeek Harness (DSH).**
@@ -115,4 +115,4 @@ MIT. See [LICENSE](LICENSE). The DSH for Windows code and documentation in this 
 - Upstream repository: <https://github.com/deepseek-ai/deepseek-harness>
 - Compatibility target: `dsh-v0.4.0-rc.1` (`a27af8b2726eccfcbdbffc1c79b5100248bb81bc`)
 - Upstream documentation: <https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.1>
-- This project repository: <https://github.com/ahillzhao-msn/dsh-windows>
+- This project repository: <https://github.com/ahillzhao-msn/dsh-for-windows>
