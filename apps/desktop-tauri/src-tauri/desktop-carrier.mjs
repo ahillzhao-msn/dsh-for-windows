@@ -122,6 +122,7 @@ class HttpGateway {
     this.log = options.logger
     this.observers = []
     this.sequence = 0
+    this.route = null
   }
   use(observer) {
     if (observer === null || typeof observer !== 'object' || typeof observer.name !== 'string' || observer.name.trim() === '') {
@@ -168,7 +169,15 @@ class HttpGateway {
       throw error
     }
     try {
-      const response = await this.fetchImpl(request)
+      let routed = null
+      if (this.route !== null) {
+        try {
+          routed = await this.route(request)
+        } catch (error) {
+          this.log('[http-api] route provider failed: ' + (error?.name ?? 'Error'))
+        }
+      }
+      const response = routed ?? await this.fetchImpl(request)
       context.response = response
       context.durationMs = Math.ceil(performance.now() - context.startedAt)
       await this.notify('onResponse', context)
@@ -200,6 +209,164 @@ function installHttpGateway() {
 }
 
 const httpGateway = installHttpGateway()
+
+// Standard PlatformSession API bridge. The Host publishes the account-scoped platform
+// session and sends allowlisted profile requests here; Rust runs them inside the
+// authenticated WebView2 platform session and returns a standard HTTP response.
+class PlatformBridge {
+  constructor() {
+    this.session = null
+    this.sessionSerialized = null
+    this.sessionWaiters = new Set()
+    this.pending = new Map()
+    this.nextId = 1
+    this.buffer = ''
+    this.closed = false
+    try {
+      process.stdin.setEncoding('utf8')
+      process.stdin.on('data', (chunk) => this.receive(chunk))
+      process.stdin.on('end', () => this.close())
+      process.stdin.on('error', () => this.close())
+      process.stdin.resume?.()
+    } catch {
+      this.close()
+    }
+  }
+  write(event) {
+    try { process.stdout.write('DSH_TAURI_EVENT ' + JSON.stringify(event) + '\n') } catch {}
+  }
+  publishSession(session) {
+    const serialized = JSON.stringify(session ?? null)
+    if (serialized === this.sessionSerialized) return
+    this.sessionSerialized = serialized
+    this.session = session ?? null
+    this.write({ type: 'platform-session', session: this.session })
+    for (const waiter of this.sessionWaiters) waiter(this.session !== null)
+    this.sessionWaiters.clear()
+  }
+  waitForSession(timeoutMs) {
+    if (this.session !== null || this.closed) return Promise.resolve(this.session !== null)
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        this.sessionWaiters.delete(onSession)
+        resolve(value)
+      }
+      const onSession = (value) => finish(value)
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      this.sessionWaiters.add(onSession)
+    })
+  }
+  receive(chunk) {
+    this.buffer += chunk
+    let newline
+    while ((newline = this.buffer.indexOf('\n')) >= 0) {
+      const line = this.buffer.slice(0, newline).trim()
+      this.buffer = this.buffer.slice(newline + 1)
+      if (line === '') continue
+      try {
+        const message = JSON.parse(line)
+        if (message?.type !== 'platform-api-response') continue
+        const entry = this.pending.get(message.id)
+        if (entry === undefined) continue
+        this.pending.delete(message.id)
+        clearTimeout(entry.timer)
+        entry.resolve(message.error ? null : message)
+        if (message.error) console.error('[platform-api] browser-session request failed: ' + String(message.error).slice(0, 200))
+      } catch {
+        console.error('[platform-api] ignored malformed response from shell')
+      }
+    }
+  }
+  close() {
+    this.closed = true
+    for (const waiter of this.sessionWaiters) waiter(false)
+    this.sessionWaiters.clear()
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer)
+      entry.resolve(null)
+    }
+    this.pending.clear()
+  }
+  async route(request) {
+    if (this.closed || request.method !== 'GET') return null
+    let url
+    try { url = new URL(request.url) } catch { return null }
+    if (url.pathname !== '/auth-api/v0/users/current' || url.search !== '') return null
+    await this.waitForSession(6000)
+    if (this.closed || this.session === null || url.origin !== this.session.origin) return null
+    if (this.session.token === undefined || this.session.token === '') return null
+    const headers = {}
+    for (const [name, value] of request.headers) headers[name.toLowerCase()] = value
+    const id = this.nextId++
+    const reply = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        console.error('[platform-api] browser-session request timed out; using native fallback')
+        resolve(null)
+      }, 75000)
+      this.pending.set(id, { timer, resolve })
+      this.write({ type: 'platform-api-request', id, request: { method: request.method, url: request.url, headers } })
+    })
+    if (reply === null || reply.status === undefined) return null
+    const responseHeaders = new Headers()
+    if (Array.isArray(reply.headers)) {
+      for (const pair of reply.headers) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') responseHeaders.set(pair[0], pair[1])
+      }
+    }
+    if (!responseHeaders.has('content-type')) responseHeaders.set('content-type', 'application/json; charset=utf-8')
+    const noBody = reply.status === 204 || reply.status === 205 || reply.status === 304
+    try {
+      return new Response(noBody ? null : (reply.body ?? ''), { status: reply.status, headers: responseHeaders })
+    } catch {
+      return null
+    }
+  }
+}
+
+const platformBridge = new PlatformBridge()
+httpGateway.route = (request) => platformBridge.route(request)
+
+// Publish the authenticated platform session to the shell for the lifetime of the
+// account service. Credentials travel only over the private stdout pipe and are
+// never written to a log or to the DSH Web document.
+function watchPlatformSession(ctx) {
+  if (!ctx || typeof ctx.inject !== 'function' || typeof ctx.effect !== 'function') {
+    console.error('dsh desktop carrier: platform session publisher unavailable')
+    return
+  }
+  try {
+    ctx.inject(['deepseekAccount'], (accountCtx) => {
+      const account = accountCtx.deepseekAccount
+      accountCtx.effect(() => {
+        const lifetime = new AbortController()
+        const updates = (async () => {
+          try {
+            for await (const _state of account.watch(lifetime.signal, true)) {
+              if (lifetime.signal.aborted) break
+              platformBridge.publishSession(await account.getPlatformSession())
+            }
+          } catch {
+            if (!lifetime.signal.aborted) console.error('dsh desktop carrier: platform session subscription failed')
+          } finally {
+            if (!lifetime.signal.aborted) platformBridge.publishSession(null)
+          }
+        })()
+        return async () => {
+          lifetime.abort()
+          platformBridge.publishSession(null)
+          await updates
+        }
+      })
+    })
+  } catch (error) {
+    console.error('dsh desktop carrier: platform session publisher unavailable: ' + (error?.message ?? error))
+  }
+}
 const boot = await importFrom('@deepseek-ai/dsh-app-boot')
 const profileBoot = await importFrom('@deepseek-ai/dsh/profile-boot')
 
@@ -234,7 +401,7 @@ if (port !== 0) {
 try {
   const profile = boot.loadProfileDirectory('dsh', projectDir, installAnchor)
   boot.reportSkippedBundles('dsh', profile)
-  const { shutdown } = await profileBoot.runProfile({
+  const booted = await profileBoot.runProfile({
     environment: boot.loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
@@ -242,6 +409,8 @@ try {
     args: ['--no-open', '--host', '127.0.0.1', '--port', String(port)],
     ...(packageManager === undefined ? {} : { packageManager }),
   })
+  const { ctx, shutdown } = booted
+  watchPlatformSession(ctx)
   process.once('SIGTERM', () => { void shutdown.shutdown(0) })
 } catch (error) {
   console.error('dsh desktop carrier: desktop profile failed to start:', error)

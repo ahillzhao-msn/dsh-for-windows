@@ -17,6 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod platform;
+
 use tauri::{Manager, WindowEvent};
 use url::Url;
 
@@ -96,13 +98,13 @@ fn quote_path(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn append_log(path: &Path, line: &str) {
+pub(crate) fn append_log(path: &Path, line: &str) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{line}");
     }
 }
 
-fn host_log_path() -> PathBuf {
+pub(crate) fn host_log_path() -> PathBuf {
     env::var_os("DSH_TAURI_LOG")
         .map(PathBuf::from)
         .unwrap_or_else(|| env::temp_dir().join("dsh-tauri-host.log"))
@@ -361,7 +363,7 @@ fn start_host(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .env("DSH_TAURI_PORT", requested_port.to_string())
         .env("DSH_HOME", &home)
         .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(
             OpenOptions::new().create(true).append(true).open(&host_log)?,
@@ -417,12 +419,21 @@ fn start_host(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let _ = child.wait();
         return Err("official DSH host has no stdout pipe".into());
     };
+    let stdin = child.stdin.take();
 
     let (tx, rx) = mpsc::channel::<String>();
+    let (platform_tx, platform_rx) = mpsc::channel::<platform::HostPlatformEvent>();
     let reader_log = host_log.clone();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
+            if let Some(parsed) = platform::parse_host_event(&line) {
+                match parsed {
+                    Ok(event) => { let _ = platform_tx.send(event); }
+                    Err(error) => append_log(&reader_log, &format!("[tauri] {error}")),
+                }
+                continue;
+            }
             if find_login_url(&line).is_some() {
                 // Send the full URL to the window only; do not persist the credential in the log.
                 let _ = tx.send(line);
@@ -458,6 +469,7 @@ fn start_host(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             app.manage(HostState { child: Mutex::new(Some(child)) });
+            platform::start_worker(app.handle().clone(), platform_rx, stdin);
             append_log(
                 &host_log,
                 &format!(
@@ -477,11 +489,130 @@ fn start_host(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+/// URL sanitized for diagnostics: no query, fragment, or embedded credentials.
+fn sanitized_navigation_url(url: &Url) -> String {
+    match url.host_str() {
+        Some(host) => format!("{}://{}{}", url.scheme(), host, url.path()),
+        None => format!("{}:{}", url.scheme(), url.path()),
+    }
+}
+
+/// A document that belongs to the local DSH shell or the loopback DSH Host.
+fn is_local_web_url(url: &Url) -> bool {
+    if matches!(url.scheme(), "tauri" | "about" | "data" | "blob") {
+        return true;
+    }
+    matches!(url.host_str(), Some("127.0.0.1") | Some("localhost") | Some("::1") | Some("tauri.localhost"))
+}
+
+/// Central navigation policy for external pages. The external browser owns page
+/// credentials and rendering; the WebView only keeps the local DSH application.
+fn open_external_browser(url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") || url.username() != "" || url.password().is_some() {
+        return false;
+    }
+    append_log(
+        &host_log_path(),
+        &format!(
+            "[tauri-navigation] external URL opened in system browser: {}",
+            sanitized_navigation_url(url)
+        ),
+    );
+    #[cfg(windows)]
+    {
+        Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(url.as_str())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        Command::new(opener).arg(url.as_str()).spawn().is_ok()
+    }
+}
+
+/// Reuse the single PlatformView window for pages on the same origin as the
+/// active PlatformSession. Returns false when no matching session window exists,
+/// in which case the caller falls back to the system browser.
+fn show_platform_view(app: &tauri::AppHandle, url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") || url.username() != "" || url.password().is_some() {
+        return false;
+    }
+    let requested_origin = url.origin();
+    let candidate = app.webview_windows().into_iter().find(|(label, window)| {
+        label.starts_with("platform-session-")
+            && window.url().map(|current| current.origin() == requested_origin).unwrap_or(false)
+    });
+    let Some((_label, window)) = candidate else { return false };
+    if window.url().map(|current| current.as_str() != url.as_str()).unwrap_or(true) {
+        let _ = window.navigate(url.clone());
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+    set_webview_memory_level(&window, false);
+    append_log(
+        &host_log_path(),
+        &format!("[tauri-navigation] PlatformView opened in app: {}", sanitized_navigation_url(url)),
+    );
+    true
+}
+
+fn allow_main_navigation(url: &Url, app: &tauri::AppHandle) -> bool {
+    if is_local_web_url(url) {
+        return true;
+    }
+    if matches!(url.scheme(), "http" | "https") {
+        if show_platform_view(app, url) {
+            return false;
+        }
+        let _ = open_external_browser(url);
+    }
+    false
+}
+
+/// Window.open policy: keep local popups (browser-login callback window) in
+/// WebView2, route platform pages to the single PlatformView, and hand other
+/// external pages to the system browser.
+fn handle_new_window_request(url: Url, app: &tauri::AppHandle) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    if is_local_web_url(&url) {
+        return tauri::webview::NewWindowResponse::Allow;
+    }
+    if matches!(url.scheme(), "http" | "https") {
+        if show_platform_view(app, &url) {
+            return tauri::webview::NewWindowResponse::Deny;
+        }
+        let _ = open_external_browser(&url);
+    }
+    tauri::webview::NewWindowResponse::Deny
+}
+
+fn create_main_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .cloned()
+        .ok_or("main Tauri window configuration is missing")?;
+    let navigation_app = app.handle().clone();
+    let new_window_app = app.handle().clone();
+    tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .on_navigation(move |url| allow_main_navigation(url, &navigation_app))
+        .on_new_window(move |url, _features| handle_new_window_request(url, &new_window_app))
+        .build()?;
+    Ok(())
+}
+
 /// Build and run the Tauri shell.
 pub fn run() {
     let app = tauri::Builder::default()
         .setup(|app| {
             app.manage(WebviewTuning::default());
+            create_main_window(app)?;
             if let Err(error) = start_host(app) {
                 eprintln!("dsh-tauri: {error}");
                 return Err(error);
@@ -495,7 +626,24 @@ pub fn run() {
         tauri::RunEvent::Exit => {
             app_handle.state::<HostState>().stop();
         }
+        tauri::RunEvent::WindowEvent { label, event, .. } if label.starts_with("platform-session-") => match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                if let Some(window) = app_handle.get_webview_window(&label) {
+                    let _ = window.hide();
+                    set_webview_memory_level(&window, true);
+                }
+            }
+            _ => {}
+        },
         tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => match event {
+            WindowEvent::CloseRequested { .. } => {
+                for (window_label, window) in app_handle.webview_windows() {
+                    if window_label.starts_with("platform-session-") {
+                        let _ = window.destroy();
+                    }
+                }
+            }
             WindowEvent::Focused(focused) => {
                 if let Some(window) = app_handle.get_webview_window("main") {
                     set_webview_memory_level(&window, !focused);
