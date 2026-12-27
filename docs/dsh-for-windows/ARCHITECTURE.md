@@ -13,6 +13,16 @@ DSH for Windows keeps the official DeepSeek Harness host and replaces only the d
 
 The carrier is embedded into the Rust binary at compile time. It launches the **official DSH host**; this project does not implement a replacement agent loop, plugin loader, or session store.
 
+## Host HTTP API gateway
+
+The carrier installs a single `HttpGateway` at the composition root before the official DSH modules are imported. Upstream plugins still use the standard `fetch` API, but every Host HTTP API request is routed through the gateway. The gateway exposes a standard request interface and an observer chain:
+
+- `SecurityObserver` rejects embedded URL credentials and credential-bearing requests over non-TLS (unless loopback). It also marks HTTPS-to-HTTP redirects.
+- `HttpPerformanceObserver` records request counts, failures, slow requests, and per-origin timing; the carrier logs a redacted summary when it exits.
+- `HttpLoggingObserver` writes one structured line per request (`method`, origin/path, status, duration, flags). Query strings, credential headers, and response bodies are never logged.
+
+The gateway returns the native `Response` object unchanged and never consumes response streams. Plugin-level HTTP behavior therefore stays compatible with upstream DSH, including streaming model responses. No feature-specific HTTP patches are used; future platform/session services are expected to be added as gateway routing strategies or observers.
+
 ## Startup sequence
 
 1. The Tauri process reads `dsh-tauri.json` next to the executable. Environment variables take precedence over the file.
