@@ -1,0 +1,96 @@
+# DSH for Windows — Tauri shell
+
+This directory contains the added Rust/Tauri desktop shell. It boots the official DSH `desktop` profile and shows the official DSH Web UI in WebView2. It is **not** a DSH host implementation.
+
+See the repository [README](../../README.md) for project overview, and [docs/dsh-for-windows/ARCHITECTURE.md](../../docs/dsh-for-windows/ARCHITECTURE.md) for the startup flow and compatibility rules.
+
+## Layout
+
+```text
+src-tauri/
+├─ src/lib.rs              Tauri shell, host process management, WebView2 tuning
+├─ desktop-carrier.mjs     Node carrier embedded into the Rust binary
+├─ web/index.html          startup page shown while the host boots
+├─ dsh-tauri.example.json  example machine configuration
+├─ tauri.conf.json         Tauri window, bundle, and Chromium flags
+├─ Cargo.toml              Rust crate metadata
+└─ icons/                  application icons
+```
+
+## Prerequisites
+
+- Windows 10/11 x64 with Microsoft Edge WebView2 Runtime.
+- An extracted official DSH desktop runtime whose directory contains `node_modules/@deepseek-ai/dsh/package.json`.
+- Node.js from the official DSH primary runtime.
+- An existing official DSH home containing `profiles/desktop`.
+
+The tested combination is the official DSH 0.3.0-rc.5 runtime and profile; the compatibility target is upstream `dsh-v0.4.0-rc.1`. Do not mix incompatible runtime/profile versions.
+
+## Configure
+
+The shell reads `dsh-tauri.json` from the directory containing `dsh.exe`. A built installer includes `dsh-tauri.example.json`; copy it to `dsh-tauri.json` and edit the paths. Environment variables take precedence over the file.
+
+```json
+{
+  "runtimeDir": "C:/path/to/official-dsh-runtime/dsh",
+  "node": "C:/path/to/official-dsh-node/bin/node.exe",
+  "home": "C:/Users/YOUR_NAME/.dsh",
+  "primaryRuntime": "C:/Users/YOUR_NAME/.dsh/dsh-runtimes/dsh-primary-runtime",
+  "port": 59708
+}
+```
+
+| Field | Environment override | Notes |
+| --- | --- | --- |
+| `runtimeDir` | `DSH_TAURI_RUNTIME_DIR` | Extracted official desktop runtime root. |
+| `node` | `DSH_TAURI_NODE` | Node executable used for the carrier and host. |
+| `home` | `DSH_TAURI_HOME` (also sets `DSH_HOME`) | Real DSH home. |
+| `primaryRuntime` | `DSH_TAURI_PRIMARY_RUNTIME` | Official DSH primary runtime (Node + pnpm + runtimes). |
+| `port` | `DSH_TAURI_PORT` | Preferred loopback port; `0` or omitted selects an OS-assigned port. |
+| — | `DSH_TAURI_LOG` | Overrides the host log path. Default: `%TEMP%\dsh-tauri-host.log`. |
+
+The Node carrier resolves the configured runtime, loads its `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh/profile-boot` modules, and runs the `desktop` profile with `--no-open --host 127.0.0.1 --port <port>`.
+
+## Build
+
+Requirements: Rust stable with the MSVC toolchain, Node.js 22, and Tauri CLI 2.13.1.
+
+```powershell
+npm install --global @tauri-apps/cli@2.13.1
+cd apps/desktop-tauri
+tauri build --bundles nsis
+```
+
+Outputs:
+
+- Executable: `src-tauri/target/release/dsh.exe`
+- Installer: `src-tauri/target/release/bundle/nsis/DSH for Windows_<version>_x64-setup.exe`
+
+The [release workflow](../../.github/workflows/dsh-for-windows-release.yml) performs the same build on a GitHub Windows runner and publishes the installer and a portable zip. The release tag must equal the `version` in `src-tauri/tauri.conf.json`.
+
+## Runtime behavior
+
+- The window loads a small animated startup page, then navigates to the tokenized local DSH URL. The tokenized URL is never written to the host log.
+- The host inherits `DSH_HOME`, `DSH_PRIMARY_RUNTIME`, and `NODE_OPTIONS` with `--max-semi-space-size=16` (unless a semi-space flag is already set).
+- If `NODE_COMPILE_CACHE` is not set, the shell sets it to `%LOCALAPPDATA%\DSH Tauri\node-compile-cache` for the host and its Node children.
+- The host log records the preferred port fallback, startup timing, and WebView2 tuning events.
+- WebView2 uses low memory target when unfocused, normal when focused, and suspends/resumes when the window is minimized/restored. These are controlled by `WindowEvent` handlers in `src-tauri/src/lib.rs`.
+
+### WebView2 flags
+
+`tauri.conf.json` supplies additional browser arguments: disabled msWebOOUI/msPdfOOUI/msSmartScreenProtection, autoplay policy `no-user-gesture-required`, disabled background networking/component updates/sync/domain reliability, and a 64 MiB disk-cache limit. Tauri's default WebView2 arguments are not automatically merged into `additionalBrowserArgs`, so this list keeps the required defaults.
+
+## Known limitations
+
+- Windows only; WebView2 is required.
+- The official Electron desktop native bridge (`window.dshDesktop`), desktop-host IPC/auth, preload APIs, shared textures, platform views, tray, single-instance guard, deep links, native dialogs, and auto-update are not implemented.
+- Release artifacts contain this shell only, not the official DSH runtime, Node.js, or a DSH home. The [README](../../README.md) lists the runtime prerequisites.
+- No code signing is configured; downloaded installers may trigger a SmartScreen warning.
+
+## Troubleshooting
+
+- Read `%TEMP%\dsh-tauri-host.log` first. It contains host stderr (starts with `[tauri]` for shell messages) but never the tokenized URL.
+- Missing runtime/config: the log reports the missing environment variable or config field. Verify `dsh-tauri.json` is next to `dsh.exe`.
+- Profile errors: make sure `DSH_HOME/profiles/desktop/package.json` exists. Create the profile with the official DSH app first.
+- Version migration errors: use a backup of `DSH_HOME` and a runtime matching the profile. Do not open a migrated profile with an older runtime.
+- Port fallback messages: another process is using the preferred port; the shell selects an OS-assigned port. That changes the WebView2 origin for the run, so previously stored UI state is not shown.

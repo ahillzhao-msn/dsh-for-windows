@@ -1,0 +1,9 @@
+# Local build output
+src-tauri/target/
+src-tauri/gen/
+
+# Local machine configuration
+src-tauri/dsh-tauri.json
+
+# Node
+node_modules/

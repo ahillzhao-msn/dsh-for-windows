@@ -1,0 +1,84 @@
+name: DSH for Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify release tag matches app version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $version = (Get-Content apps/desktop-tauri/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($tag -ne $version) {
+            throw "Release tag ${{ github.ref_name }} does not match tauri.conf.json version $version"
+          }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Install Tauri CLI
+        run: npm install --global @tauri-apps/cli@2.13.1
+
+      - name: Build Tauri app
+        working-directory: apps/desktop-tauri
+        run: tauri build --bundles nsis
+
+      - name: Collect release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = 'apps/desktop-tauri/src-tauri/target/release'
+          $dist = 'dist'
+          New-Item -ItemType Directory -Force $dist | Out-Null
+          Copy-Item "$target/bundle/nsis/*.exe" $dist/
+          Copy-Item "$target/dsh.exe" $dist/
+          if (Test-Path "$target/WebView2Loader.dll") { Copy-Item "$target/WebView2Loader.dll" $dist/ }
+          Copy-Item 'apps/desktop-tauri/src-tauri/dsh-tauri.example.json' "$dist/"
+          Copy-Item 'LICENSE' "$dist/LICENSE"
+          Copy-Item 'apps/desktop-tauri/README.md' "$dist/README.md"
+          $portable = @("$dist/dsh.exe", "$dist/dsh-tauri.example.json", "$dist/LICENSE", "$dist/README.md")
+          if (Test-Path "$dist/WebView2Loader.dll") { $portable += "$dist/WebView2Loader.dll" }
+          Compress-Archive -Path $portable -DestinationPath "$dist/DSH-for-Windows-portable.zip" -Force
+          Get-ChildItem $dist | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: DSH for Windows ${{ github.ref_name }}
+          fail_on_unmatched_files: true
+          body: |
+            Windows build of the DSH for Windows Tauri shell.
+
+            Assets:
+            - `DSH.for.Windows_<version>_x64-setup.exe` — NSIS installer (GitHub replaces spaces in asset names with dots)
+            - `DSH-for-Windows-portable.zip` — portable `dsh.exe` with example config, README, and LICENSE
+            - `dsh.exe`, `dsh-tauri.example.json`, `LICENSE`, and `README.md` — loose files
+
+            Requirements and limitations:
+            - This release contains the desktop shell only. It does not include the official DeepSeek Harness runtime, Node.js, or a DSH home/desktop profile.
+            - Tested with the official DSH 0.3.0-rc.5 desktop runtime on Windows 11 x64. Prepare a compatible runtime and profile from the official DeepSeek Harness release first.
+            - Create a `dsh-tauri.json` next to `dsh.exe` from the example file, or set the `DSH_TAURI_*` environment variables. See `README.md` and `apps/desktop-tauri/README.md`.
+            - Early alpha: the desktop native bridge, tray, single-instance guard, and auto-update are not ported yet. Installers are unsigned.
+            - Independent project built for DeepSeek Harness; not affiliated with or endorsed by DeepSeek.
+          files: dist/*

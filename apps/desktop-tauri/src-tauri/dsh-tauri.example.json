@@ -1,0 +1,7 @@
+{
+  "runtimeDir": "C:/path/to/official-dsh-runtime/dsh",
+  "node": "C:/path/to/official-dsh-node/bin/node.exe",
+  "home": "C:/Users/YOUR_NAME/.dsh",
+  "primaryRuntime": "C:/Users/YOUR_NAME/.dsh/dsh-runtimes/dsh-primary-runtime",
+  "port": 59708
+}

@@ -1,0 +1,7 @@
+# Build output
+apps/desktop-tauri/src-tauri/target/
+dist/
+node_modules/
+
+# Local machine configuration
+apps/desktop-tauri/src-tauri/dsh-tauri.json
