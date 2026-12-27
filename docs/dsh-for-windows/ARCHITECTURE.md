@@ -54,6 +54,18 @@ The carrier intentionally uses the official `desktop` profile and the real `DSH_
 
 The WebView2 origin includes the port. The DSH Web client stores UI state in `localStorage`, including the current session/workspace selection (`dsh.sessions.current`, `dsh.workspace.view.v5` in the upstream client). With a port that changes every launch, that state and the WebView2 caches are lost. The shell therefore defaults to a stable port (`59708` in the example configuration) and only falls back when the port is occupied. Changing the port or the Tauri identifier once resets the stored UI state.
 
+## Startup observability, RPC coalescing, and single-instance guard
+
+The main Tauri WebView receives an initialization script (`src-tauri/src/main-window-init.js`) on every top-level document. It is inert on non-loopback origins and becomes active on the DSH Host origin. A companion Rust observer in `webview_diagnostics.rs` writes sanitized events to the host log:
+
+- `[startup-ui] +<elapsed>ms event=document-start|dom-content-loaded|load|ui-input` mark page boot and interaction-ready milestones.
+- `ws-open` and `ws-first-message` record logical WebSocket paths (never frames), and `connection-slow` is emitted when the client reports that its connection generation is still not ready after 3 seconds.
+- `api-complete` records duration/status for selected read-only RPCs; `api-coalesced` sums duplicate requests served from an in-flight request or a short-lived completed response.
+
+The same script wraps only same-origin JSON POST calls to an allowlist of read-only `/api/` endpoints. Calls with the same endpoint and payload (excluding the per-call RPC correlation id) share one in-flight HTTP request; the shared JSON envelope's correlation id is rewritten per caller. Metadata endpoints may keep a completed response for 250-1000 ms, and only during the first 30 seconds of a document. Write, streaming, account-mutating, telemetry, and unknown endpoints are never coalesced. The shared network request continues if one caller aborts; each caller's own abort signal is still honored locally.
+
+The single-instance guard uses a named Windows mutex checked before the Host is spawned. A second launch focuses the existing **DeepSeek Harness** window and exits without starting a second Host. `DSH_TAURI_ALLOW_MULTI=1` bypasses the guard and is required by multi-instance test harnesses.
+
 ## Compatibility guard
 
 - Compatibility target: upstream release tag `dsh-v0.4.0-rc.1` (commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`).

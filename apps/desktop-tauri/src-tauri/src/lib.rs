@@ -18,6 +18,8 @@ use std::{
 };
 
 mod platform;
+mod single_instance;
+mod webview_diagnostics;
 
 use tauri::{Manager, WindowEvent};
 use url::Url;
@@ -600,15 +602,22 @@ fn create_main_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Er
         .ok_or("main Tauri window configuration is missing")?;
     let navigation_app = app.handle().clone();
     let new_window_app = app.handle().clone();
-    tauri::WebviewWindowBuilder::from_config(app, &config)?
+    let window = tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .initialization_script(webview_diagnostics::MAIN_INIT_SCRIPT)
         .on_navigation(move |url| allow_main_navigation(url, &navigation_app))
         .on_new_window(move |url, _features| handle_new_window_request(url, &new_window_app))
         .build()?;
+    webview_diagnostics::attach(&window);
     Ok(())
 }
 
 /// Build and run the Tauri shell.
 pub fn run() {
+    webview_diagnostics::init();
+    if env::var_os("DSH_TAURI_ALLOW_MULTI").is_none() && !single_instance::acquire() {
+        single_instance::focus_existing();
+        return;
+    }
     let app = tauri::Builder::default()
         .setup(|app| {
             app.manage(WebviewTuning::default());
