@@ -21,6 +21,7 @@ This is an independent, community-built project. It is **not** an official DeepS
 
 - **Rust/Tauri desktop shell** in [`apps/desktop-tauri`](apps/desktop-tauri): a small Rust process starts the official `desktop` profile, captures its authenticated loopback URL, and shows it in a WebView2 window.
 - **Same DSH identity and data**: uses the official runtime's `runProfile` / `loadProfileDirectory` APIs, the reserved `desktop` profile, and the real `DSH_HOME`, so workspaces, plugins, settings, and session history stay in the official locations.
+- **Unified Host HTTP API layer**: all Host `fetch` traffic passes through one gateway with security, performance, and redacted structured-logging observers. The gateway rejects credentials in URLs, requires HTTPS (or loopback HTTP) for credential-bearing requests, records latency/slow-request metrics, and never logs query strings, credential headers, or response bodies.
 - **Desktop memory tuning**: WebView2 memory target Low when unfocused / Normal when focused, WebView2 `TrySuspend`/`Resume` on minimize/restore, constrained background Chromium features and disk cache, and Node.js V8 new-space / compile-cache limits.
 - **Session restoration**: a stable loopback port keeps the WebView2 origin (and therefore `localStorage` UI state and browser caches) across launches. If the preferred port is busy, the carrier falls back to an OS-assigned port and logs it.
 - **Reproducible Windows release workflow**: see [.github/workflows/dsh-for-windows-release.yml](.github/workflows/dsh-for-windows-release.yml).
