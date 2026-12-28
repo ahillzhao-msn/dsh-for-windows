@@ -37,6 +37,17 @@ Useful log messages are written to `%TEMP%\dsh-tauri-host.log` (or `DSH_TAURI_LO
 - `[tauri-webview] memory target level -> normal|low`, `suspended`, `resumed` and error lines describe WebView2 tuning.
 - The carrier logs a fallback when the preferred port is unavailable.
 
+## Platform session services
+
+The carrier obtains the account-scoped platform session from the official `deepseekAccount` service and publishes it to the Rust shell over the private child-process stdout pipe. Credentials are never written to logs and are not sent to the main DSH document. The shell starts a `PlatformSession` worker that owns one hidden WebView2 window on the platform origin:
+
+- The account grant token is copied only into the platform window's initialization script, which exposes the same `window.dsh` embedded contract used by the official platform pages. The platform window may navigate only within the platform origin.
+- The carrier's `HttpGateway` has a route strategy for the account profile endpoint. Allowlisted platform requests are forwarded to the shell, executed with `fetch` inside the authenticated platform browser context, and returned as a normal `Response` to the DSH account plugin. This serves the profile endpoint from the browser session instead of the Node HTTP stack that the platform edge rejects. The route allowlist and origin are validated independently in the carrier and in Rust.
+- The same PlatformSession window is reused as the `PlatformView`: usage, top-up, and account links from the main DSH window are opened in that single in-app window. Closing the PlatformView hides it and lowers the WebView memory target; closing the main window destroys it. Other external links still open in the system browser.
+- Every request is timed and logged with a sanitized URL and no token, headers, query string, or response body. The profile response body is passed back to the account plugin but is never logged.
+
+This repository has validated the platform session and profile route against the official 0.3.0-rc.5 desktop runtime. The compatibility target remains 0.4.0-rc.1; verify with that runtime before release. The account card's profile endpoint previously returned HTTP 403 from the Node stack (including the official Electron Node runtime); the browser-session route returns HTTP 200 and the account UI renders the profile.
+
 ## Profile and session alignment
 
 The carrier intentionally uses the official `desktop` profile and the real `DSH_HOME`. Workspaces, plugins, settings, and session history therefore remain in the official DSH locations; opening the shell is not a fresh DSH installation.

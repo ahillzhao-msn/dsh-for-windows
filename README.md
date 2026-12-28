@@ -24,6 +24,7 @@ This is an independent, community-built project. It is **not** an official DeepS
 - **Unified Host HTTP API layer**: all Host `fetch` traffic passes through one gateway with security, performance, and redacted structured-logging observers. The gateway rejects credentials in URLs, requires HTTPS (or loopback HTTP) for credential-bearing requests, records latency/slow-request metrics, and never logs query strings, credential headers, or response bodies.
 - **Desktop memory tuning**: WebView2 memory target Low when unfocused / Normal when focused, WebView2 `TrySuspend`/`Resume` on minimize/restore, constrained background Chromium features and disk cache, and Node.js V8 new-space / compile-cache limits.
 - **Session restoration**: a stable loopback port keeps the WebView2 origin (and therefore `localStorage` UI state and browser caches) across launches. If the preferred port is busy, the carrier falls back to an OS-assigned port and logs it.
+- **Platform session services**: the carrier publishes the official account platform session to the Rust shell over a private pipe. The shell owns an authenticated hidden WebView2 platform session, serves allowlisted Platform API calls inside that browser context (including the account profile endpoint rejected on the Node HTTP stack), and opens platform account/usage/top-up pages in a single in-app PlatformView. Security, performance, and sanitized logging observers cover the session and API lifecycle.
 - **Reproducible Windows release workflow**: see [.github/workflows/dsh-for-windows-release.yml](.github/workflows/dsh-for-windows-release.yml).
 
 ## Requirements
@@ -95,7 +96,7 @@ The workflow builds the shell with Tauri, creates an NSIS installer and a portab
 
 ## Not yet ported / limitations
 
-The Tauri shell currently does not implement the official Electron desktop's native bridge (`window.dshDesktop`), desktop-host IPC/auth, preload APIs, shared textures, platform views, tray integration, single-instance guard, or auto-update. It is a usable desktop window around the DSH Web UI, but not yet a complete replacement for every native Electron desktop feature. Do not run the official Electron app and this shell against the same `DSH_HOME` at the same time.
+The Tauri shell currently does not implement the official Electron desktop's native bridge (`window.dshDesktop`), desktop-host IPC/auth, preload APIs, shared textures, the in-page Electron Platform overlay (`window.dshPlatform`), tray integration, single-instance guard, or auto-update. Platform account, usage, and top-up pages open in a separate in-app PlatformView window rather than the Electron overlay. It is a usable desktop window around the DSH Web UI, but not yet a complete replacement for every native Electron desktop feature. Do not run the official Electron app and this shell against the same `DSH_HOME` at the same time.
 
 ## Credits and citations
 
