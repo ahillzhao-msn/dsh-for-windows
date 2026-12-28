@@ -1,11 +1,11 @@
 // DeepSeek Harness desktop-profile carrier for the Tauri shell.
 // Boots the same reserved `desktop` profile the Electron Desktop owns, from the
 // same DSH_HOME, using the official DSH runtime; only the Electron shell is replaced.
-import { createRequire } from 'node:module'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { createServer } from 'node:net'
 import { delimiter, join } from 'node:path'
-import { existsSync, readFileSync } from 'node:fs'
+import fs, { existsSync, readFileSync } from 'node:fs'
 
 const runtimeDir = process.env.DSH_TAURI_RUNTIME_DIR
 const home = process.env.DSH_TAURI_HOME
@@ -15,9 +15,10 @@ if (!existsSync(installAnchor)) { console.error(`dsh desktop carrier: DSH runtim
 const requireFromRuntime = createRequire(installAnchor)
 const importFrom = async (specifier) => import(pathToFileURL(requireFromRuntime.resolve(specifier)).href)
 
-// Unified Host HTTP API gateway: every Host fetch goes through the same standard
-// interface, with security, performance, and redacted logging observers.
+const runtimeVersion = JSON.parse(readFileSync(installAnchor, 'utf8')).version
+
 const nativeFetch = globalThis.fetch.bind(globalThis)
+const TRACE_LLM = process.env.DSH_TAURI_TRACE_LLM === '1'
 
 class HttpSecurityError extends Error {
   constructor(message) { super(message); this.name = 'HttpSecurityError' }
@@ -106,6 +107,10 @@ class HttpLoggingObserver {
     return flags.length === 0 ? '' : ' flags=' + flags.join(',')
   }
   onResponse(context) {
+    if (process.env.DSH_TAURI_TRACE_LLM === '1' && context.data.has('http.trace.llm')) {
+      const frames = String(context.data.get('http.trace.llm')).split('\n').slice(1, 60).map((line) => line.trim()).join(' <- ')
+      context.log('[llm-trace] ' + frames.slice(0, 6000))
+    }
     context.log('[http-api] ' + context.method + ' ' + this.sanitizedUrl(context.url) + ' status=' + context.response.status + ' durationMs=' + context.durationMs + this.flags(context))
   }
   onError(context) {
@@ -159,6 +164,9 @@ class HttpGateway {
       durationMs: 0,
       data: new Map(),
       log: this.log,
+    }
+    if (TRACE_LLM && context.url.hostname === 'api.deepseek.com' && context.url.pathname === '/anthropic/v1/messages') {
+      context.data.set('http.trace.llm', new Error('llm-trace').stack ?? '')
     }
     try {
       await this.notify('onRequest', context, true)
@@ -367,10 +375,113 @@ function watchPlatformSession(ctx) {
     console.error('dsh desktop carrier: platform session publisher unavailable: ' + (error?.message ?? error))
   }
 }
+
+// 0.3.0-rc.5 eagerly mounts every declared agent preset's plugin tree during host boot,
+// even when no session uses that preset. Activate each preset only when it is retained.
+async function enableLazyAgentPresets() {
+  if (process.env.DSH_TAURI_LAZY_PRESETS === '0') return
+  try {
+    const registry = await importFrom('@deepseek-ai/dsh-agent-preset-registry')
+    const proto = registry.AgentPresetRegistry?.prototype
+    if (proto?.register === undefined || proto?.retain === undefined || proto?.activate === undefined) return
+    proto.register = async function registerLazyPreset(definition) {
+      if (!definition.id.trim()) throw new Error('Preset id must not be empty')
+      if (this.definitions.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
+      const record = { config: definition, context: this.ctx, ready: Promise.resolve() }
+      this.definitions.set(definition.id, record)
+      let disposed = false
+      return async () => {
+        if (disposed) return
+        disposed = true
+        this.definitions.delete(definition.id)
+        await record.ready
+        if (record.generation !== undefined) {
+          record.generation.retired = true
+          await this.collect(record.generation)
+        }
+      }
+    }
+    const ensureActivated = (owner, record) => {
+      if (record.generation !== undefined || record.broken !== undefined) return Promise.resolve()
+      if (record.lazyActivation !== undefined) return record.lazyActivation
+      record.ready = owner.activate(record)
+      record.lazyActivation = record.ready
+      return record.ready
+    }
+    const retain = proto.retain
+    proto.retain = async function retainLazyPreset(id) {
+      const record = this.definitions.get(this.requested(id))
+      if (record !== undefined) await ensureActivated(this, record)
+      return retain.call(this, id)
+    }
+    console.error('dsh desktop carrier: lazy agent preset activation enabled')
+  } catch (error) {
+    console.error(`dsh desktop carrier: lazy agent preset activation unavailable: ${error}`)
+  }
+}
+let releaseLazyBootSettings = () => {}
+
+function enableNativeRealpathBeforeBoot() {
+  if (process.env.DSH_TAURI_NATIVE_REALPATH === '0') return () => {}
+  const original = fs.realpathSync
+  const native = original?.native
+  if (typeof native !== 'function') return () => {}
+  const patched = function realpathSyncNative(path, options) {
+    return options === undefined ? native.call(this, path) : native.call(this, path, options)
+  }
+  patched.native = native
+  fs.realpathSync = patched
+  syncBuiltinESMExports()
+  console.error('dsh desktop carrier: native realpath enabled during boot')
+  return () => {
+    fs.realpathSync = original
+    syncBuiltinESMExports()
+  }
+}
+
+async function enableLazyBootSettings() {
+  if (process.env.DSH_TAURI_LAZY_SETTINGS === '0') return
+  try {
+    const settings = await importFrom('@deepseek-ai/dsh-settings')
+    const proto = settings.SettingsForms?.prototype
+    if (proto?.describe === undefined) return
+    const describe = proto.describe
+    let suppressed = true
+    proto.describe = function describeLazyBoot(options) {
+      if (suppressed && arguments.length === 0) return []
+      return describe.apply(this, arguments)
+    }
+    const originalWrite = process.stdout.write.bind(process.stdout)
+    let tail = ''
+    const release = () => {
+      if (!suppressed) return
+      suppressed = false
+      process.stdout.write = originalWrite
+    }
+    process.stdout.write = function lazySettingsTokenWrite(...args) {
+      const text = typeof args[0] === 'string' ? args[0] : Buffer.isBuffer(args[0]) ? args[0].toString('utf8') : ''
+      tail = (tail + text).slice(-4096)
+      if (tail.includes('token=')) release()
+      return originalWrite(...args)
+    }
+    const timer = setTimeout(release, 30000)
+    timer.unref?.()
+    releaseLazyBootSettings = release
+    console.error('dsh desktop carrier: lazy boot settings enabled')
+  } catch (error) {
+    console.error(`dsh desktop carrier: lazy boot settings unavailable: ${error}`)
+  }
+}
+
+let restoreNativeRealpath = () => {}
+if (runtimeVersion === '0.3.0-rc.5') {
+  await enableLazyAgentPresets()
+  await enableLazyBootSettings()
+  restoreNativeRealpath = enableNativeRealpathBeforeBoot()
+}
+
 const boot = await importFrom('@deepseek-ai/dsh-app-boot')
 const profileBoot = await importFrom('@deepseek-ai/dsh/profile-boot')
-
-const runtimeVersion = JSON.parse(readFileSync(installAnchor, 'utf8')).version
 const primaryRuntime = process.env.DSH_PRIMARY_RUNTIME || join(home, 'dsh-runtimes', 'dsh-primary-runtime')
 process.env.DSH_HOME = home
 process.env.DSH_PRIMARY_RUNTIME = primaryRuntime
@@ -415,4 +526,7 @@ try {
 } catch (error) {
   console.error('dsh desktop carrier: desktop profile failed to start:', error)
   process.exitCode = 1
+} finally {
+  restoreNativeRealpath()
+  releaseLazyBootSettings()
 }

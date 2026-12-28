@@ -9,6 +9,10 @@ See the repository [README](../../README.md) for project overview, and [docs/dsh
 ```text
 src-tauri/
 ├─ src/lib.rs              Tauri shell, host process management, WebView2 tuning
+├─ src/platform.rs         authenticated PlatformSession/PlatformView and platform API bridge
+├─ src/single_instance.rs  named-mutex single-instance guard
+├─ src/webview_diagnostics.rs
+├─ src/main-window-init.js startup telemetry and read-only RPC coalescing
 ├─ desktop-carrier.mjs     Node carrier embedded into the Rust binary
 ├─ web/index.html          startup page shown while the host boots
 ├─ dsh-tauri.example.json  example machine configuration
@@ -49,6 +53,10 @@ The shell reads `dsh-tauri.json` from the directory containing `dsh.exe`. A buil
 | `port` | `DSH_TAURI_PORT` | Preferred loopback port; `0` or omitted selects an OS-assigned port. |
 | — | `DSH_TAURI_LOG` | Overrides the host log path. Default: `%TEMP%\dsh-tauri-host.log`. |
 | — | `DSH_TAURI_ALLOW_MULTI` | Set to `1` to bypass the single-instance mutex for explicit multi-instance testing. |
+| — | `DSH_TAURI_LAZY_PRESETS` | Set to `0` to disable lazy agent-preset activation (0.3.0-rc.5 startup optimization only). |
+| — | `DSH_TAURI_LAZY_SETTINGS` | Set to `0` to disable deferred boot settings validation (0.3.0-rc.5 startup optimization only). |
+| — | `DSH_TAURI_NATIVE_REALPATH` | Set to `0` to disable native `realpath` during boot (0.3.0-rc.5 startup optimization only). |
+| — | `DSH_TAURI_TRACE_LLM` | Set to `1` to log sanitized caller stacks for Host model `/messages` requests (`[llm-trace]`); off by default. |
 
 The Node carrier resolves the configured runtime, loads its `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh/profile-boot` modules, and runs the `desktop` profile with `--no-open --host 127.0.0.1 --port <port>`.
 
@@ -71,15 +79,18 @@ The [release workflow](../../.github/workflows/dsh-for-windows-release.yml) perf
 
 ## Runtime behavior
 
-- The window loads a small animated startup page, then navigates to the tokenized local DSH URL. The tokenized URL is never written to the host log.
+- The window loads a small animated startup page immediately. The host is prepared before the main window is built, and a background reader navigates to the tokenized local DSH URL when it becomes available. Startup/navigation failures are shown on that startup page; the tokenized URL is never written to the host log.
+- The main WebView runs a startup initializer that writes `[startup-ui]` milestones and coalesces duplicate read-only `/api` calls during the first 30 seconds of a document (safe metadata endpoints may use short TTLs). It is inert on non-loopback origins.
+- One hidden WebView2 `PlatformSession` serves allowlisted platform API requests; account, usage, and top-up links open in the in-app `PlatformView`. Closing it hides it and lowers its memory target; closing the main window destroys it.
+- A second guarded launch focuses the existing main window and exits without starting another Host (override with `DSH_TAURI_ALLOW_MULTI=1` for tests).
 - The host inherits `DSH_HOME`, `DSH_PRIMARY_RUNTIME`, and `NODE_OPTIONS` with `--max-semi-space-size=16` (unless a semi-space flag is already set).
 - If `NODE_COMPILE_CACHE` is not set, the shell sets it to `%LOCALAPPDATA%\DSH Tauri\node-compile-cache` for the host and its Node children.
-- The host log records the preferred port fallback, startup timing, and WebView2 tuning events.
+- The host log records the preferred port fallback, startup timing (`[tauri]`, `[startup-ui]`), and WebView2 tuning events. With `DSH_TAURI_TRACE_LLM=1` it also records `[llm-trace]` call stacks for model `/messages` requests.
 - WebView2 uses low memory target when unfocused, normal when focused, and suspends/resumes when the window is minimized/restored. These are controlled by `WindowEvent` handlers in `src-tauri/src/lib.rs`.
 
 ### WebView2 flags
 
-`tauri.conf.json` supplies additional browser arguments: disabled msWebOOUI/msPdfOOUI/msSmartScreenProtection, autoplay policy `no-user-gesture-required`, disabled background networking/component updates/sync/domain reliability, and a 64 MiB disk-cache limit. Tauri's default WebView2 arguments are not automatically merged into `additionalBrowserArgs`, so this list keeps the required defaults.
+`tauri.conf.json` supplies additional browser arguments: disabled msWebOOUI/msPdfOOUI/msSmartScreenProtection, autoplay policy `no-user-gesture-required`, disabled background networking/component updates/sync/domain reliability, a 64 MiB disk-cache limit, and `--force-prefers-reduced-motion`. Tauri's default WebView2 arguments are not automatically merged into `additionalBrowserArgs`, so this list keeps the required defaults.
 
 ## Known limitations
 

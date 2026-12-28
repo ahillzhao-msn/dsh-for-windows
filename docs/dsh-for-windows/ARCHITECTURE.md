@@ -6,9 +6,11 @@ DSH for Windows keeps the official DeepSeek Harness host and replaces only the d
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Tauri shell | `apps/desktop-tauri/src-tauri/src/lib.rs` | Read configuration, start the carrier, capture the authenticated URL, navigate WebView2, manage the host process, apply WebView2 tuning, and write the host log. |
-| Node carrier | `apps/desktop-tauri/src-tauri/desktop-carrier.mjs` | Runs inside the official Node runtime. Resolves the official `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh/profile-boot` modules, loads the reserved `desktop` profile, and calls `runProfile`. |
-| WebView2 window | `apps/desktop-tauri/src-tauri/web/index.html` + Tauri window config | Displays the DSH Web UI after the host publishes its tokenized loopback URL. |
+| Tauri shell | `apps/desktop-tauri/src-tauri/src/lib.rs` | Read configuration, apply the single-instance guard, prepare the carrier before window creation, capture the authenticated URL asynchronously, navigate WebView2, manage the host process, apply WebView2 tuning, show startup errors on the splash, and write the host log. |
+| Node carrier | `apps/desktop-tauri/src-tauri/desktop-carrier.mjs` | Runs inside the official Node runtime. Resolves the official `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh/profile-boot` modules, installs the HTTP gateway and platform routes, loads the reserved `desktop` profile, and calls `runProfile`. |
+| Platform session/API bridge | `apps/desktop-tauri/src-tauri/src/platform.rs` + carrier platform routes | Owns one hidden authenticated WebView2 `PlatformSession`, serves allowlisted platform API requests in that browser context, and reuses the window as the in-app `PlatformView`. |
+| Startup diagnostics | `apps/desktop-tauri/src-tauri/src/main-window-init.js`, `src/webview_diagnostics.rs`, `src/single_instance.rs` | Emits `[startup-ui]` milestones to the host log, coalesces duplicate safe loopback RPCs, and enforces a single shell instance. |
+| WebView2 window | `apps/desktop-tauri/src-tauri/web/index.html` + Tauri window config | Shows the startup page immediately, then the DSH Web UI after the host publishes its tokenized loopback URL. |
 | Host process | Official DSH runtime + `DSH_HOME` | The real DSH backend: workspace/session handling, plugins, agent runtime, providers, tools, and the local Web server. |
 
 The carrier is embedded into the Rust binary at compile time. It launches the **official DSH host**; this project does not implement a replacement agent loop, plugin loader, or session store.
@@ -21,19 +23,21 @@ The carrier installs a single `HttpGateway` at the composition root before the o
 - `HttpPerformanceObserver` records request counts, failures, slow requests, and per-origin timing; the carrier logs a redacted summary when it exits.
 - `HttpLoggingObserver` writes one structured line per request (`method`, origin/path, status, duration, flags). Query strings, credential headers, and response bodies are never logged.
 
-The gateway returns the native `Response` object unchanged and never consumes response streams. Plugin-level HTTP behavior therefore stays compatible with upstream DSH, including streaming model responses. No feature-specific HTTP patches are used; future platform/session services are expected to be added as gateway routing strategies or observers.
+The gateway returns the native `Response` object unchanged and never consumes response streams. Plugin-level HTTP behavior therefore stays compatible with upstream DSH, including streaming model responses. Platform API requests use a gateway route strategy backed by the authenticated `PlatformSession`, rather than separate ad-hoc `fetch` wrappers.
 
 ## Startup sequence
 
-1. The Tauri process reads `dsh-tauri.json` next to the executable. Environment variables take precedence over the file.
-2. It starts the configured Node binary with `--max-semi-space-size=16`, the embedded carrier (`--input-type=module --eval`), `DSH_HOME`, `DSH_PRIMARY_RUNTIME`, the selected port, and the memory/compile-cache environment settings.
+1. At the start of `run()`, the Tauri process applies the single-instance guard, then reads `dsh-tauri.json` next to the executable. Environment variables take precedence over the file.
+2. Before the Tauri builder creates a window, it starts the configured Node binary with `--max-semi-space-size=16`, the embedded carrier (`--input-type=module --eval`), `DSH_HOME`, `DSH_PRIMARY_RUNTIME`, the selected port, and the memory/compile-cache environment settings. The spawned child is held as a `PendingHost` (`[tauri] host process spawned at <n> ms`).
 3. The carrier probes the configured port (falls back to an OS-assigned port if busy), then calls the official profile boot APIs. The host creates the authenticated loopback URL and the carrier continues running the host.
-4. The Rust reader scans host stdout for the loopback URL containing `token=`. The token value is passed to the WebView and is not written to the log.
-5. The window navigates to that URL. WebView2 then loads the official DSH Web client.
+4. The Tauri setup hook creates the main window, attaches the pending host to `HostState`, and starts a background reader. A startup failure is painted into the existing splash page instead of blocking window creation.
+5. The reader scans host stdout for the loopback URL containing `token=`. When it appears, navigation is scheduled on the Tauri main thread (`[tauri] WebView navigation requested at <n> ms`); the token value is passed to the WebView and is not written to the log.
+6. WebView2 loads the official DSH Web client. The injected startup initializer emits `[startup-ui]` milestones and coalesces safe duplicate loopback RPCs.
 
 Useful log messages are written to `%TEMP%\dsh-tauri-host.log` (or `DSH_TAURI_LOG`):
 
 - `[tauri] host process spawned at <n> ms`, `[tauri] host ready after <n> ms`, and `[tauri] WebView navigation requested at <n> ms` measure the startup stages.
+- `[startup-ui] +<elapsed>ms event=...` lines record WebView boot, interaction readiness, connection wait, and read-only RPC completion.
 - `[tauri-webview] memory target level -> normal|low`, `suspended`, `resumed` and error lines describe WebView2 tuning.
 - The carrier logs a fallback when the preferred port is unavailable.
 
@@ -46,7 +50,7 @@ The carrier obtains the account-scoped platform session from the official `deeps
 - The same PlatformSession window is reused as the `PlatformView`: usage, top-up, and account links from the main DSH window are opened in that single in-app window. Closing the PlatformView hides it and lowers the WebView memory target; closing the main window destroys it. Other external links still open in the system browser.
 - Every request is timed and logged with a sanitized URL and no token, headers, query string, or response body. The profile response body is passed back to the account plugin but is never logged.
 
-This repository has validated the platform session and profile route against the official 0.3.0-rc.5 desktop runtime. The compatibility target remains 0.4.0-rc.1; verify with that runtime before release. The account card's profile endpoint previously returned HTTP 403 from the Node stack (including the official Electron Node runtime); the browser-session route returns HTTP 200 and the account UI renders the profile.
+Release 0.2.0 validates the platform session and profile route against the official 0.3.0-rc.5 desktop runtime. The compatibility target remains 0.4.0-rc.1, which still needs runtime verification. The account card's profile endpoint previously returned HTTP 403 from the Node stack (including the official Electron Node runtime); the browser-session route returns HTTP 200 and the account UI renders the profile.
 
 ## Profile and session alignment
 
@@ -65,6 +69,18 @@ The main Tauri WebView receives an initialization script (`src-tauri/src/main-wi
 The same script wraps only same-origin JSON POST calls to an allowlist of read-only `/api/` endpoints. Calls with the same endpoint and payload (excluding the per-call RPC correlation id) share one in-flight HTTP request; the shared JSON envelope's correlation id is rewritten per caller. Metadata endpoints may keep a completed response for 250-1000 ms, and only during the first 30 seconds of a document. Write, streaming, account-mutating, telemetry, and unknown endpoints are never coalesced. The shared network request continues if one caller aborts; each caller's own abort signal is still honored locally.
 
 The single-instance guard uses a named Windows mutex checked before the Host is spawned. A second launch focuses the existing **DeepSeek Harness** window and exits without starting a second Host. `DSH_TAURI_ALLOW_MULTI=1` bypasses the guard and is required by multi-instance test harnesses.
+
+## Runtime startup optimizations and model-call tracing
+
+The carrier applies three additional startup optimizations only when the loaded runtime package version is exactly `0.3.0-rc.5`. On other runtime versions they are skipped automatically:
+
+- Lazy agent-preset activation: declared presets register without eagerly mounting every preset plugin tree; a preset is activated when `retain` is called. Opt out with `DSH_TAURI_LAZY_PRESETS=0`.
+- Lazy boot settings: zero-argument `settings.describe()` returns no forms until the host emits its tokenized URL, then reverts to the upstream behavior. Opt out with `DSH_TAURI_LAZY_SETTINGS=0`.
+- Native realpath during boot: `fs.realpathSync.native` is used while the host composes its module graph, then the original implementation is restored. Opt out with `DSH_TAURI_NATIVE_REALPATH=0`.
+
+These optimizations touch upstream 0.3.0-rc.5 internals, so each one is attempted defensively and revalidation is required when the runtime changes.
+
+With `DSH_TAURI_TRACE_LLM=1`, the HTTP gateway also records a bounded caller stack for `POST https://api.deepseek.com/anthropic/v1/messages` as `[llm-trace]` lines. It is diagnostic-only and off by default; it logs code locations, not tokens, headers, query strings, request bodies, or response bodies.
 
 ## Compatibility guard
 
@@ -88,6 +104,9 @@ Fields of `dsh-tauri.json` (all optional; environment variables override):
 Additional environment variables:
 
 - `DSH_TAURI_LOG` overrides the host log path.
+- `DSH_TAURI_ALLOW_MULTI=1` bypasses the single-instance guard for explicit multi-instance testing.
+- `DSH_TAURI_LAZY_PRESETS=0`, `DSH_TAURI_LAZY_SETTINGS=0`, and `DSH_TAURI_NATIVE_REALPATH=0` disable the three 0.3.0-rc.5 startup optimizations described above.
+- `DSH_TAURI_TRACE_LLM=1` enables bounded, sanitized caller stacks for model `/messages` requests (`[llm-trace]`).
 - `NODE_COMPILE_CACHE` overrides the V8 compile-cache directory (the shell otherwise sets `%LOCALAPPDATA%\DSH Tauri\node-compile-cache`).
 - `NODE_OPTIONS` is preserved; `--max-semi-space-size=16` is appended only if no semi-space flag is present.
 
@@ -102,7 +121,7 @@ The runtime directory, Node installation, DSH home, and desktop profile must alr
 
 ## Not ported from the Electron desktop
 
-The current Tauri shell is a working desktop window around the DSH Web UI, not a complete native-shell replacement. It does not implement the official Electron desktop's `window.dshDesktop` preload bridge, desktop-host IPC/auth, shared texture transfer, platform views, tray integration, single-instance guard, deep links, native dialogs, or auto-update. Do not run the Electron desktop app and this shell against the same `DSH_HOME` simultaneously.
+The current Tauri shell is a working desktop window around the DSH Web UI, not a complete native-shell replacement. It does not implement the official Electron desktop's `window.dshDesktop` preload bridge, desktop-host IPC/auth, shared texture transfer, the in-page Electron Platform overlay (`window.dshPlatform`), tray integration, deep links, native dialogs, or auto-update. Platform pages open in a separate in-app PlatformView window. The named-mutex single-instance guard and startup diagnostics are implemented. Do not run the Electron desktop app and this shell against the same `DSH_HOME` simultaneously.
 
 ## Build
 
