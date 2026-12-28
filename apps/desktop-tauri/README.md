@@ -48,6 +48,7 @@ The shell reads `dsh-tauri.json` from the directory containing `dsh.exe`. A buil
 | `primaryRuntime` | `DSH_TAURI_PRIMARY_RUNTIME` | Official DSH primary runtime (Node + pnpm + runtimes). |
 | `port` | `DSH_TAURI_PORT` | Preferred loopback port; `0` or omitted selects an OS-assigned port. |
 | — | `DSH_TAURI_LOG` | Overrides the host log path. Default: `%TEMP%\dsh-tauri-host.log`. |
+| — | `DSH_TAURI_ALLOW_MULTI` | Set to `1` to bypass the single-instance mutex for explicit multi-instance testing. |
 
 The Node carrier resolves the configured runtime, loads its `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh/profile-boot` modules, and runs the `desktop` profile with `--no-open --host 127.0.0.1 --port <port>`.
 
@@ -83,7 +84,8 @@ The [release workflow](../../.github/workflows/dsh-for-windows-release.yml) perf
 ## Known limitations
 
 - Windows only; WebView2 is required.
-- The official Electron desktop native bridge (`window.dshDesktop`), desktop-host IPC/auth, preload APIs, shared textures, platform views, tray, single-instance guard, deep links, native dialogs, and auto-update are not implemented.
+- The official Electron desktop native bridge (`window.dshDesktop`), desktop-host IPC/auth, preload APIs, shared textures, the in-page Electron Platform overlay (`window.dshPlatform`), tray, deep links, native dialogs, and auto-update are not implemented. Platform pages open in a separate in-app PlatformView window.
+- Single-instance protection is implemented with a per-session Windows named mutex. Multi-instance tests must set `DSH_TAURI_ALLOW_MULTI=1`.
 - Release artifacts contain this shell only, not the official DSH runtime, Node.js, or a DSH home. The [README](../../README.md) lists the runtime prerequisites.
 - No code signing is configured; downloaded installers may trigger a SmartScreen warning.
 

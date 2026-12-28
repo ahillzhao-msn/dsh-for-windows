@@ -25,6 +25,8 @@ This is an independent, community-built project. It is **not** an official DeepS
 - **Desktop memory tuning**: WebView2 memory target Low when unfocused / Normal when focused, WebView2 `TrySuspend`/`Resume` on minimize/restore, constrained background Chromium features and disk cache, and Node.js V8 new-space / compile-cache limits.
 - **Session restoration**: a stable loopback port keeps the WebView2 origin (and therefore `localStorage` UI state and browser caches) across launches. If the preferred port is busy, the carrier falls back to an OS-assigned port and logs it.
 - **Platform session services**: the carrier publishes the official account platform session to the Rust shell over a private pipe. The shell owns an authenticated hidden WebView2 platform session, serves allowlisted Platform API calls inside that browser context (including the account profile endpoint rejected on the Node HTTP stack), and opens platform account/usage/top-up pages in a single in-app PlatformView. Security, performance, and sanitized logging observers cover the session and API lifecycle.
+- **Startup observability and shell request coalescing**: the main WebView runs an initialization script that emits startup milestones to the host log (`[startup-ui] document-start`, `ui-input`, `ws-open`, `ws-first-message`, `connection-slow`, `api-complete`, `api-coalesced`). It also transparently coalesces identical concurrent read-only Host RPCs (for example repeated `models/catalog` and `agentPresets/list` calls) during the first 30 seconds of a document, with short TTLs limited to safe metadata endpoints. No write or streaming endpoint is coalesced.
+- **Single-instance guard**: a per-session named mutex prevents a second Tauri launch from spawning another Host or touching the same desktop profile; the existing main window is focused instead. Set `DSH_TAURI_ALLOW_MULTI=1` to opt out for explicit multi-instance testing.
 - **Reproducible Windows release workflow**: see [.github/workflows/dsh-for-windows-release.yml](.github/workflows/dsh-for-windows-release.yml).
 
 ## Requirements
@@ -96,7 +98,7 @@ The workflow builds the shell with Tauri, creates an NSIS installer and a portab
 
 ## Not yet ported / limitations
 
-The Tauri shell currently does not implement the official Electron desktop's native bridge (`window.dshDesktop`), desktop-host IPC/auth, preload APIs, shared textures, the in-page Electron Platform overlay (`window.dshPlatform`), tray integration, single-instance guard, or auto-update. Platform account, usage, and top-up pages open in a separate in-app PlatformView window rather than the Electron overlay. It is a usable desktop window around the DSH Web UI, but not yet a complete replacement for every native Electron desktop feature. Do not run the official Electron app and this shell against the same `DSH_HOME` at the same time.
+The Tauri shell currently does not implement the official Electron desktop's native bridge (`window.dshDesktop`), desktop-host IPC/auth, preload APIs, shared textures, the in-page Electron Platform overlay (`window.dshPlatform`), tray integration, or auto-update. Platform account, usage, and top-up pages open in a separate in-app PlatformView window rather than the Electron overlay. It is a usable desktop window around the DSH Web UI, but not yet a complete replacement for every native Electron desktop feature. Do not run the official Electron app and this shell against the same `DSH_HOME` at the same time.
 
 ## Credits and citations
 
