@@ -11,7 +11,7 @@ use std::{
     fs::OpenOptions,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{atomic::{AtomicBool, Ordering}, mpsc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -94,6 +94,16 @@ impl Drop for HostState {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// A spawned host process whose authenticated URL has not been consumed yet.
+struct PendingHost {
+    child: Child,
+    rx: mpsc::Receiver<String>,
+    platform_rx: mpsc::Receiver<platform::HostPlatformEvent>,
+    stdin: Option<ChildStdin>,
+    host_log: PathBuf,
+    started: Instant,
 }
 
 fn quote_path(path: &Path) -> String {
@@ -297,7 +307,7 @@ fn wait_for_login_url(
     }
 }
 
-fn start_host(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+fn prepare_host_inner() -> Result<PendingHost, Box<dyn std::error::Error>> {
     let started = Instant::now();
     let local = read_local_config();
     let runtime = resolve_path(
@@ -446,49 +456,102 @@ fn start_host(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    match wait_for_login_url(&rx, &host_log) {
+    Ok(PendingHost { child, rx, platform_rx, stdin, host_log, started })
+}
+
+fn prepare_host() -> Result<PendingHost, String> {
+    prepare_host_inner().map_err(|error| error.to_string())
+}
+
+fn set_splash_error(window: &tauri::WebviewWindow, message: &str) {
+    if let Ok(message_json) = serde_json::to_string(message) {
+        let _ = window.eval(format!(
+            "(() => {{ const p = document.querySelector('p'); if (p) p.textContent = {message_json}; const spinner = document.querySelector('.spinner'); if (spinner) spinner.style.display = 'none'; }})()"
+        ));
+    }
+}
+
+fn show_splash_error(app_handle: &tauri::AppHandle, message: String) {
+    let error_app = app_handle.clone();
+    if let Err(error) = app_handle.run_on_main_thread(move || {
+        if let Some(window) = error_app.get_webview_window("main") {
+            set_splash_error(&window, &message);
+        }
+    }) {
+        eprintln!("dsh-tauri: could not schedule startup error display: {error}");
+    }
+}
+
+fn attach_host(
+    app: &mut tauri::App,
+    pending: PendingHost,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let PendingHost { child, rx, platform_rx, stdin, host_log, started } = pending;
+    app.manage(HostState { child: Mutex::new(Some(child)) });
+    let app_handle = app.handle().clone();
+    platform::start_worker(app.handle().clone(), platform_rx, stdin);
+    thread::spawn(move || match wait_for_login_url(&rx, &host_log) {
         Ok(login_url) => {
             append_log(
                 &host_log,
                 &format!("[tauri] host ready after {} ms", started.elapsed().as_millis()),
             );
-            let window = app
-                .get_webview_window("main")
-                .ok_or("main Tauri WebviewWindow is missing")?;
             match Url::parse(&login_url) {
                 Ok(url) => {
-                    if let Err(error) = window.navigate(url) {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(format!("could not navigate the Tauri WebView to DSH: {error}").into());
+                    let nav_app = app_handle.clone();
+                    let nav_log = host_log.clone();
+                    let scheduled = app_handle.run_on_main_thread(move || {
+                        let Some(window) = nav_app.get_webview_window("main") else {
+                            append_log(&nav_log, "[tauri] main Tauri WebviewWindow is missing");
+                            nav_app.state::<HostState>().stop();
+                            return;
+                        };
+                        match window.navigate(url) {
+                            Ok(()) => append_log(
+                                &nav_log,
+                                &format!(
+                                    "[tauri] WebView navigation requested at {} ms",
+                                    started.elapsed().as_millis()
+                                ),
+                            ),
+                            Err(error) => {
+                                append_log(
+                                    &nav_log,
+                                    &format!("[tauri] could not navigate the Tauri WebView to DSH: {error}"),
+                                );
+                                set_splash_error(&window, &format!("启动失败：{error}"));
+                                nav_app.state::<HostState>().stop();
+                            }
+                        }
+                    });
+                    if let Err(error) = scheduled {
+                        append_log(
+                            &host_log,
+                            &format!("[tauri] could not schedule WebView navigation: {error}"),
+                        );
+                        show_splash_error(
+                            &app_handle,
+                            format!("启动失败：{error}"),
+                        );
+                        app_handle.state::<HostState>().stop();
                     }
+                    // Keep the reader pipe drained for the whole host lifetime.
+                    while rx.recv().is_ok() {}
                 }
                 Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("invalid DSH login URL from host: {error}").into());
+                    append_log(&host_log, &format!("[tauri] invalid DSH login URL from host: {error}"));
+                    show_splash_error(&app_handle, format!("启动失败：{error}"));
+                    app_handle.state::<HostState>().stop();
                 }
             }
-
-            app.manage(HostState { child: Mutex::new(Some(child)) });
-            platform::start_worker(app.handle().clone(), platform_rx, stdin);
-            append_log(
-                &host_log,
-                &format!(
-                    "[tauri] WebView navigation requested at {} ms",
-                    started.elapsed().as_millis()
-                ),
-            );
-            // Keep the reader pipe drained for the whole host lifetime.
-            thread::spawn(move || while rx.recv().is_ok() {});
-            Ok(())
         }
         Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(error)
+            append_log(&host_log, &format!("[tauri] host startup failed: {error}"));
+            show_splash_error(&app_handle, format!("启动失败：{error}"));
+            app_handle.state::<HostState>().stop();
         }
-    }
+    });
+    Ok(())
 }
 
 /// URL sanitized for diagnostics: no query, fragment, or embedded credentials.
@@ -610,7 +673,6 @@ fn create_main_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Er
     webview_diagnostics::attach(&window);
     Ok(())
 }
-
 /// Build and run the Tauri shell.
 pub fn run() {
     webview_diagnostics::init();
@@ -618,13 +680,23 @@ pub fn run() {
         single_instance::focus_existing();
         return;
     }
+    // Start the host before building the window so its boot overlaps WebView2 initialization.
+    let prepared_host = prepare_host();
     let app = tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             app.manage(WebviewTuning::default());
             create_main_window(app)?;
-            if let Err(error) = start_host(app) {
-                eprintln!("dsh-tauri: {error}");
-                return Err(error);
+            match prepared_host {
+                Ok(pending) => {
+                    attach_host(app, pending)?;
+                }
+                Err(error) => {
+                    eprintln!("dsh-tauri: {error}");
+                    app.manage(HostState { child: Mutex::new(None) });
+                    if let Some(window) = app.get_webview_window("main") {
+                        set_splash_error(&window, &format!("启动失败：{error}"));
+                    }
+                }
             }
             Ok(())
         })

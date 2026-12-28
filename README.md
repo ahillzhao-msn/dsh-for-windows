@@ -12,7 +12,7 @@ This is an independent, community-built project. It is **not** an official DeepS
 
 ## Status
 
-- Early alpha. The Tauri shell, desktop-profile boot path, installer, and release pipeline are working.
+- Latest release: **0.2.0** (early alpha). The Tauri shell, desktop-profile boot path, installer, and release pipeline are working.
 - Compatibility target: upstream release tag [`dsh-v0.4.0-rc.1`](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.1) (commit `a27af8b2`).
 - The shell has been validated against the official **DSH 0.3.0-rc.5 desktop runtime** and its real `desktop` profile. Building the desktop runtime from upstream source is not automated in this repository; prepare it from the official DeepSeek Harness release.
 - The release artifacts currently contain the **Tauri shell only** (installer + portable `dsh.exe`). They do **not** bundle the official DSH runtime, Node.js, or a ready-made `DSH_HOME`. See [Requirements](#requirements) and [docs/dsh-for-windows/ARCHITECTURE.md](docs/dsh-for-windows/ARCHITECTURE.md).
@@ -23,10 +23,12 @@ This is an independent, community-built project. It is **not** an official DeepS
 - **Same DSH identity and data**: uses the official runtime's `runProfile` / `loadProfileDirectory` APIs, the reserved `desktop` profile, and the real `DSH_HOME`, so workspaces, plugins, settings, and session history stay in the official locations.
 - **Unified Host HTTP API layer**: all Host `fetch` traffic passes through one gateway with security, performance, and redacted structured-logging observers. The gateway rejects credentials in URLs, requires HTTPS (or loopback HTTP) for credential-bearing requests, records latency/slow-request metrics, and never logs query strings, credential headers, or response bodies.
 - **Desktop memory tuning**: WebView2 memory target Low when unfocused / Normal when focused, WebView2 `TrySuspend`/`Resume` on minimize/restore, constrained background Chromium features and disk cache, and Node.js V8 new-space / compile-cache limits.
+- **Non-blocking startup**: the Host process is prepared before the Tauri window is built, so WebView2 paints the startup page while the Host boots; startup and navigation failures are shown on the startup page. On the validated 0.3.0-rc.5 runtime the carrier also activates only retained agent presets, defers boot settings validation until the Host token exists, and uses native `realpath` during boot. Those three optimizations are runtime-gated; opt out with `DSH_TAURI_LAZY_PRESETS=0`, `DSH_TAURI_LAZY_SETTINGS=0`, and `DSH_TAURI_NATIVE_REALPATH=0`.
 - **Session restoration**: a stable loopback port keeps the WebView2 origin (and therefore `localStorage` UI state and browser caches) across launches. If the preferred port is busy, the carrier falls back to an OS-assigned port and logs it.
 - **Platform session services**: the carrier publishes the official account platform session to the Rust shell over a private pipe. The shell owns an authenticated hidden WebView2 platform session, serves allowlisted Platform API calls inside that browser context (including the account profile endpoint rejected on the Node HTTP stack), and opens platform account/usage/top-up pages in a single in-app PlatformView. Security, performance, and sanitized logging observers cover the session and API lifecycle.
 - **Startup observability and shell request coalescing**: the main WebView runs an initialization script that emits startup milestones to the host log (`[startup-ui] document-start`, `ui-input`, `ws-open`, `ws-first-message`, `connection-slow`, `api-complete`, `api-coalesced`). It also transparently coalesces identical concurrent read-only Host RPCs (for example repeated `models/catalog` and `agentPresets/list` calls) during the first 30 seconds of a document, with short TTLs limited to safe metadata endpoints. No write or streaming endpoint is coalesced.
 - **Single-instance guard**: a per-session named mutex prevents a second Tauri launch from spawning another Host or touching the same desktop profile; the existing main window is focused instead. Set `DSH_TAURI_ALLOW_MULTI=1` to opt out for explicit multi-instance testing.
+- **Opt-in model-call tracing**: set `DSH_TAURI_TRACE_LLM=1` to write a sanitized caller stack for each Host request to the Anthropic `/messages` endpoint (`[llm-trace]`). It is off by default and never logs tokens, headers, query strings, or request/response bodies.
 - **Reproducible Windows release workflow**: see [.github/workflows/dsh-for-windows-release.yml](.github/workflows/dsh-for-windows-release.yml).
 
 ## Requirements
@@ -69,14 +71,14 @@ The executable is `src-tauri/target/release/dsh.exe`; the NSIS installer is unde
 
 ## Release / CI
 
-Pushing a tag matching `v*` runs the Windows release workflow. The tag must match `version` in `apps/desktop-tauri/src-tauri/tauri.conf.json` (currently `0.1.0`).
+Pushing a tag matching `v*` runs the Windows release workflow. The tag must match `version` in `apps/desktop-tauri/src-tauri/tauri.conf.json` (currently `0.2.0`).
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-The workflow builds the shell with Tauri, creates an NSIS installer and a portable zip (with the example config, README, and LICENSE), and publishes them to the GitHub Release for that tag. Actions have `contents: write` permission only for this job.
+The workflow builds the shell with Tauri, creates an NSIS installer and a portable zip (with the example config, README, and LICENSE), and publishes them to the GitHub Release for that tag. Actions have `contents: write` permission only for this job. See [CHANGELOG.md](CHANGELOG.md) for release history and known gaps.
 
 ## Repository layout
 
@@ -85,6 +87,7 @@ The workflow builds the shell with Tauri, creates an NSIS installer and a portab
 | `apps/desktop-tauri/` | **Our Rust/Tauri shell** (`src-tauri/`), startup page, icons, example config, and shell documentation. |
 | `docs/dsh-for-windows/` | Architecture, compatibility guard, performance notes. |
 | `CREDITS.md` | Upstream and third-party citations, license notes, and trademark guidance. |
+| `CHANGELOG.md` | Release history, feature notes, and known gaps. |
 | `.github/workflows/dsh-for-windows-release.yml` | Windows build + GitHub Release pipeline. |
 | `LICENSE` | MIT license for this project's code and documentation. |
 
