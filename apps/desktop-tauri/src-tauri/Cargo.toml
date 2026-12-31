@@ -1,6 +1,6 @@
 [package]
 name = "dsh-for-windows"
-version = "0.2.0"
+version = "0.3.0"
 description = "DSH for Windows — a Rust/Tauri desktop shell for DeepSeek Harness"
 authors = ["ahillzhao-msn and contributors"]
 license = "MIT"

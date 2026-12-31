@@ -1,11 +1,11 @@
 # Credits and third-party notices
 
-DSH for Windows is an independent project built for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and targeting release tag `dsh-v0.4.0-rc.1` (commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`). The official upstream project supplies the DSH runtime, `desktop` profile, Web UI, plugin framework, documentation, and branding. This repository contains only the DSH for Windows shell and its documentation; the upstream source tree is not included.
+DSH for Windows is an independent project built for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and targeting release tag `dsh-v0.4.0-rc.2` (commit `29eacede0b60be1d4943f53ab40854d55a207ffd`). The official upstream project supplies the DSH runtime, `desktop` profile, Web UI, plugin framework, documentation, and branding. This repository contains only the DSH for Windows shell and its documentation; the upstream source tree is not included.
 
 ## Upstream project
 
 - **DeepSeek Harness (DSH)** — <https://github.com/deepseek-ai/deepseek-harness>
-  - License: MIT, Copyright © 2026 DeepSeek (see the [upstream LICENSE](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/LICENSE)).
+  - License: MIT, Copyright © 2026 DeepSeek (see the [upstream LICENSE](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/LICENSE)).
   - Used as the external host/runtime executed by the Tauri shell; its source is not included in this repository.
 
 ## Rust and Tauri stack
@@ -17,7 +17,7 @@ DSH for Windows is an independent project built for [DeepSeek Harness](https://g
 - **serde** / **serde_json** — <https://github.com/serde-rs/serde>, <https://github.com/serde-rs/json> — MIT OR Apache-2.0.
 - **url** — <https://github.com/servo/rust-url> — MIT OR Apache-2.0.
 
-Exact resolved versions are recorded in [`apps/desktop-tauri/src-tauri/Cargo.lock`](apps/desktop-tauri/src-tauri/Cargo.lock). The upstream repository's [THIRD_PARTY_NOTICES.md](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/THIRD_PARTY_NOTICES.md) covers the dependencies of the DSH codebase.
+Exact resolved versions are recorded in [`apps/desktop-tauri/src-tauri/Cargo.lock`](apps/desktop-tauri/src-tauri/Cargo.lock). The upstream repository's [THIRD_PARTY_NOTICES.md](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/THIRD_PARTY_NOTICES.md) covers the dependencies of the DSH codebase.
 
 ## Microsoft WebView2
 
@@ -44,7 +44,7 @@ The release workflow uses GitHub-hosted actions and tools: `actions/checkout`, `
 
 ## Names, trademarks, and brand assets
 
-DSH and DeepSeek Harness names, marks, the application icon, and other brand materials remain the property of DeepSeek. This project is independent and is not endorsed by or affiliated with DeepSeek. The use of "DSH" in the project name and descriptions follows the upstream [BRAND_GUIDELINES.md](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/BRAND_GUIDELINES.md). If you redistribute or rename this project, review that guidance and do not imply official endorsement.
+DSH and DeepSeek Harness names, marks, the application icon, and other brand materials remain the property of DeepSeek. This project is independent and is not endorsed by or affiliated with DeepSeek. The use of "DSH" in the project name and descriptions follows the upstream [BRAND_GUIDELINES.md](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/BRAND_GUIDELINES.md). If you redistribute or rename this project, review that guidance and do not imply official endorsement.
 
 ## License of this project
 

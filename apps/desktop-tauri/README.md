@@ -28,7 +28,7 @@ src-tauri/
 - Node.js from the official DSH primary runtime.
 - An existing official DSH home containing `profiles/desktop`.
 
-The tested combination is the official DSH 0.3.0-rc.5 runtime and profile; the compatibility target is upstream `dsh-v0.4.0-rc.1`. Do not mix incompatible runtime/profile versions.
+The tested combination is the official DSH 0.4.0-rc.2 runtime and profile; the compatibility target is upstream `dsh-v0.4.0-rc.2`. The previous 0.3.0-rc.5 runtime remains supported. Third-party plugins must be compatible with the chosen runtime; do not mix incompatible runtime/profile versions.
 
 ## Configure
 
@@ -53,9 +53,9 @@ The shell reads `dsh-tauri.json` from the directory containing `dsh.exe`. A buil
 | `port` | `DSH_TAURI_PORT` | Preferred loopback port; `0` or omitted selects an OS-assigned port. |
 | — | `DSH_TAURI_LOG` | Overrides the host log path. Default: `%TEMP%\dsh-tauri-host.log`. |
 | — | `DSH_TAURI_ALLOW_MULTI` | Set to `1` to bypass the single-instance mutex for explicit multi-instance testing. |
-| — | `DSH_TAURI_LAZY_PRESETS` | Set to `0` to disable lazy agent-preset activation (0.3.0-rc.5 startup optimization only). |
-| — | `DSH_TAURI_LAZY_SETTINGS` | Set to `0` to disable deferred boot settings validation (0.3.0-rc.5 startup optimization only). |
-| — | `DSH_TAURI_NATIVE_REALPATH` | Set to `0` to disable native `realpath` during boot (0.3.0-rc.5 startup optimization only). |
+| — | `DSH_TAURI_LAZY_PRESETS` | Set to `0` to disable lazy agent-preset activation (0.3.0-rc.5 and 0.4.0-rc.2 startup optimization). |
+| — | `DSH_TAURI_LAZY_SETTINGS` | Set to `0` to disable deferred boot settings validation (0.3.0-rc.5 and 0.4.0-rc.2 startup optimization). |
+| — | `DSH_TAURI_NATIVE_REALPATH` | Set to `0` to disable native `realpath` during boot (0.3.0-rc.5 and 0.4.0-rc.2 startup optimization). |
 | — | `DSH_TAURI_TRACE_LLM` | Set to `1` to log sanitized caller stacks for Host model `/messages` requests (`[llm-trace]`); off by default. |
 
 The Node carrier resolves the configured runtime, loads its `@deepseek-ai/dsh-app-boot` and `@deepseek-ai/dsh/profile-boot` modules, and runs the `desktop` profile with `--no-open --host 127.0.0.1 --port <port>`.

@@ -1,6 +1,6 @@
 # Architecture
 
-DSH for Windows keeps the official DeepSeek Harness host and replaces only the desktop shell. This repository contains the Rust application under [`apps/desktop-tauri`](../../apps/desktop-tauri) and its documentation. The official DSH source and runtime are external and must be supplied separately; the compatibility target is upstream release tag `dsh-v0.4.0-rc.1`.
+DSH for Windows keeps the official DeepSeek Harness host and replaces only the desktop shell. This repository contains the Rust application under [`apps/desktop-tauri`](../../apps/desktop-tauri) and its documentation. The official DSH source and runtime are external and must be supplied separately; the compatibility target is upstream release tag `dsh-v0.4.0-rc.2`.
 
 ## Components
 
@@ -50,7 +50,7 @@ The carrier obtains the account-scoped platform session from the official `deeps
 - The same PlatformSession window is reused as the `PlatformView`: usage, top-up, and account links from the main DSH window are opened in that single in-app window. Closing the PlatformView hides it and lowers the WebView memory target; closing the main window destroys it. Other external links still open in the system browser.
 - Every request is timed and logged with a sanitized URL and no token, headers, query string, or response body. The profile response body is passed back to the account plugin but is never logged.
 
-Release 0.2.0 validates the platform session and profile route against the official 0.3.0-rc.5 desktop runtime. The compatibility target remains 0.4.0-rc.1, which still needs runtime verification. The account card's profile endpoint previously returned HTTP 403 from the Node stack (including the official Electron Node runtime); the browser-session route returns HTTP 200 and the account UI renders the profile.
+Release 0.3.0 validates the platform session and profile route against the official 0.4.0-rc.2 desktop runtime using its official desktop bundles. The previous 0.3.0-rc.5 runtime remains supported. The compatibility target is now 0.4.0-rc.2. The account card's profile endpoint previously returned HTTP 403 from the Node stack (including the official Electron Node runtime); the browser-session route returns HTTP 200 and the account UI renders the profile.
 
 ## Profile and session alignment
 
@@ -72,20 +72,20 @@ The single-instance guard uses a named Windows mutex checked before the Host is 
 
 ## Runtime startup optimizations and model-call tracing
 
-The carrier applies three additional startup optimizations only when the loaded runtime package version is exactly `0.3.0-rc.5`. On other runtime versions they are skipped automatically:
+The carrier applies three additional startup optimizations only when the loaded runtime package version is `0.3.0-rc.5` or `0.4.0-rc.2`. On other runtime versions they are skipped automatically:
 
 - Lazy agent-preset activation: declared presets register without eagerly mounting every preset plugin tree; a preset is activated when `retain` is called. Opt out with `DSH_TAURI_LAZY_PRESETS=0`.
 - Lazy boot settings: zero-argument `settings.describe()` returns no forms until the host emits its tokenized URL, then reverts to the upstream behavior. Opt out with `DSH_TAURI_LAZY_SETTINGS=0`.
 - Native realpath during boot: `fs.realpathSync.native` is used while the host composes its module graph, then the original implementation is restored. Opt out with `DSH_TAURI_NATIVE_REALPATH=0`.
 
-These optimizations touch upstream 0.3.0-rc.5 internals, so each one is attempted defensively and revalidation is required when the runtime changes.
+These optimizations touch upstream internals, so each one is attempted defensively and revalidation is required when the runtime changes. The 0.4.0-rc.2 run applied all three and was smoke-tested with a default-workspace session.
 
 With `DSH_TAURI_TRACE_LLM=1`, the HTTP gateway also records a bounded caller stack for `POST https://api.deepseek.com/anthropic/v1/messages` as `[llm-trace]` lines. It is diagnostic-only and off by default; it logs code locations, not tokens, headers, query strings, request bodies, or response bodies.
 
 ## Compatibility guard
 
-- Compatibility target: upstream release tag `dsh-v0.4.0-rc.1` (commit `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`).
-- The desktop shell has been end-to-end tested with the official **0.3.0-rc.5** desktop runtime and profile. It does not package or build that runtime.
+- Compatibility target: upstream release tag `dsh-v0.4.0-rc.2` (commit `29eacede0b60be1d4943f53ab40854d55a207ffd`).
+- The desktop shell has been end-to-end tested with the official **0.4.0-rc.2** desktop runtime and profile (official desktop bundles; a test session in the default workspace). It does not package or build that runtime.
 - Keep the runtime and the existing profile version-compatible. Some DSH versions migrate profile storage in one direction; an older runtime can then refuse to open that profile. When testing another runtime version, use a copy of `DSH_HOME` first.
 - Upstream plugins (for example custom bundles) are part of the profile, not this repository. Verify their compatibility with the chosen DSH runtime before upgrading.
 
@@ -105,7 +105,7 @@ Additional environment variables:
 
 - `DSH_TAURI_LOG` overrides the host log path.
 - `DSH_TAURI_ALLOW_MULTI=1` bypasses the single-instance guard for explicit multi-instance testing.
-- `DSH_TAURI_LAZY_PRESETS=0`, `DSH_TAURI_LAZY_SETTINGS=0`, and `DSH_TAURI_NATIVE_REALPATH=0` disable the three 0.3.0-rc.5 startup optimizations described above.
+- `DSH_TAURI_LAZY_PRESETS=0`, `DSH_TAURI_LAZY_SETTINGS=0`, and `DSH_TAURI_NATIVE_REALPATH=0` disable the three startup optimizations (supported on 0.3.0-rc.5 and 0.4.0-rc.2) described above.
 - `DSH_TAURI_TRACE_LLM=1` enables bounded, sanitized caller stacks for model `/messages` requests (`[llm-trace]`).
 - `NODE_COMPILE_CACHE` overrides the V8 compile-cache directory (the shell otherwise sets `%LOCALAPPDATA%\DSH Tauri\node-compile-cache`).
 - `NODE_OPTIONS` is preserved; `--max-semi-space-size=16` is appended only if no semi-space flag is present.

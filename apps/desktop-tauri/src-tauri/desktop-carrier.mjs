@@ -376,8 +376,9 @@ function watchPlatformSession(ctx) {
   }
 }
 
-// 0.3.0-rc.5 eagerly mounts every declared agent preset's plugin tree during host boot,
-// even when no session uses that preset. Activate each preset only when it is retained.
+// The validated startup runtimes eagerly mount every declared agent preset's plugin tree
+// during host boot, even when no session uses that preset. Activate each preset only
+// when it is retained.
 async function enableLazyAgentPresets() {
   if (process.env.DSH_TAURI_LAZY_PRESETS === '0') return
   try {
@@ -474,7 +475,8 @@ async function enableLazyBootSettings() {
 }
 
 let restoreNativeRealpath = () => {}
-if (runtimeVersion === '0.3.0-rc.5') {
+const startupOptimizationVersions = new Set(['0.3.0-rc.5', '0.4.0-rc.2'])
+if (startupOptimizationVersions.has(runtimeVersion)) {
   await enableLazyAgentPresets()
   await enableLazyBootSettings()
   restoreNativeRealpath = enableNativeRealpathBeforeBoot()

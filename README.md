@@ -12,9 +12,9 @@ This is an independent, community-built project. It is **not** an official DeepS
 
 ## Status
 
-- Latest release: **0.2.0** (early alpha). The Tauri shell, desktop-profile boot path, installer, and release pipeline are working.
-- Compatibility target: upstream release tag [`dsh-v0.4.0-rc.1`](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.1) (commit `a27af8b2`).
-- The shell has been validated against the official **DSH 0.3.0-rc.5 desktop runtime** and its real `desktop` profile. Building the desktop runtime from upstream source is not automated in this repository; prepare it from the official DeepSeek Harness release.
+- Latest release: **0.3.0** (early alpha). The Tauri shell, desktop-profile boot path, installer, and release pipeline are working.
+- Compatibility target: upstream release tag [`dsh-v0.4.0-rc.2`](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) (commit `29eacede`).
+- The shell has been validated against the official **DSH 0.4.0-rc.2 desktop runtime** and its official desktop bundles; the previous **0.3.0-rc.5** runtime remains supported. The validation used a copy of a real home with third-party plugins removed and a test session in the default workspace only. Third-party plugins (for example LOOM and the Claude Code subagent) must be updated to versions compatible with DSH 0.4.0; upgrading an older home can also migrate profile/session data, so back up `DSH_HOME` first. Building the desktop runtime from upstream source is not automated in this repository; prepare it from the official DeepSeek Harness release.
 - The release artifacts currently contain the **Tauri shell only** (installer + portable `dsh.exe`). They do **not** bundle the official DSH runtime, Node.js, or a ready-made `DSH_HOME`. See [Requirements](#requirements) and [docs/dsh-for-windows/ARCHITECTURE.md](docs/dsh-for-windows/ARCHITECTURE.md).
 
 ## What this project provides
@@ -23,7 +23,7 @@ This is an independent, community-built project. It is **not** an official DeepS
 - **Same DSH identity and data**: uses the official runtime's `runProfile` / `loadProfileDirectory` APIs, the reserved `desktop` profile, and the real `DSH_HOME`, so workspaces, plugins, settings, and session history stay in the official locations.
 - **Unified Host HTTP API layer**: all Host `fetch` traffic passes through one gateway with security, performance, and redacted structured-logging observers. The gateway rejects credentials in URLs, requires HTTPS (or loopback HTTP) for credential-bearing requests, records latency/slow-request metrics, and never logs query strings, credential headers, or response bodies.
 - **Desktop memory tuning**: WebView2 memory target Low when unfocused / Normal when focused, WebView2 `TrySuspend`/`Resume` on minimize/restore, constrained background Chromium features and disk cache, and Node.js V8 new-space / compile-cache limits.
-- **Non-blocking startup**: the Host process is prepared before the Tauri window is built, so WebView2 paints the startup page while the Host boots; startup and navigation failures are shown on the startup page. On the validated 0.3.0-rc.5 runtime the carrier also activates only retained agent presets, defers boot settings validation until the Host token exists, and uses native `realpath` during boot. Those three optimizations are runtime-gated; opt out with `DSH_TAURI_LAZY_PRESETS=0`, `DSH_TAURI_LAZY_SETTINGS=0`, and `DSH_TAURI_NATIVE_REALPATH=0`.
+- **Non-blocking startup**: the Host process is prepared before the Tauri window is built, so WebView2 paints the startup page while the Host boots; startup and navigation failures are shown on the startup page. On the validated 0.3.0-rc.5 and 0.4.0-rc.2 runtimes the carrier also activates only retained agent presets, defers boot settings validation until the Host token exists, and uses native `realpath` during boot. Those three optimizations are runtime-gated; opt out with `DSH_TAURI_LAZY_PRESETS=0`, `DSH_TAURI_LAZY_SETTINGS=0`, and `DSH_TAURI_NATIVE_REALPATH=0`.
 - **Session restoration**: a stable loopback port keeps the WebView2 origin (and therefore `localStorage` UI state and browser caches) across launches. If the preferred port is busy, the carrier falls back to an OS-assigned port and logs it.
 - **Platform session services**: the carrier publishes the official account platform session to the Rust shell over a private pipe. The shell owns an authenticated hidden WebView2 platform session, serves allowlisted Platform API calls inside that browser context (including the account profile endpoint rejected on the Node HTTP stack), and opens platform account/usage/top-up pages in a single in-app PlatformView. Security, performance, and sanitized logging observers cover the session and API lifecycle.
 - **Startup observability and shell request coalescing**: the main WebView runs an initialization script that emits startup milestones to the host log (`[startup-ui] document-start`, `ui-input`, `ws-open`, `ws-first-message`, `connection-slow`, `api-complete`, `api-coalesced`). It also transparently coalesces identical concurrent read-only Host RPCs (for example repeated `models/catalog` and `agentPresets/list` calls) during the first 30 seconds of a document, with short TTLs limited to safe metadata endpoints. No write or streaming endpoint is coalesced.
@@ -34,7 +34,7 @@ This is an independent, community-built project. It is **not** an official DeepS
 ## Requirements
 
 - Windows 10/11 x64 and the Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).
-- An **official DSH runtime** and Node.js installation. The tested configuration uses the official 0.3.0-rc.5 runtime extracted from the installed DeepSeek Harness desktop app, plus the official Node binary and `dsh-primary-runtime`.
+- An **official DSH runtime** and Node.js installation. The tested configuration uses the official 0.4.0-rc.2 runtime extracted from the installed DeepSeek Harness desktop app, plus the official Node binary and `dsh-primary-runtime`.
 - A `DSH_HOME` with an existing `desktop` profile created by the official DeepSeek Harness app.
 - A local `dsh-tauri.json` next to `dsh.exe` (or the matching environment variables). A sample is bundled as `dsh-tauri.example.json`; see [apps/desktop-tauri/README.md](apps/desktop-tauri/README.md).
 
@@ -71,11 +71,11 @@ The executable is `src-tauri/target/release/dsh.exe`; the NSIS installer is unde
 
 ## Release / CI
 
-Pushing a tag matching `v*` runs the Windows release workflow. The tag must match `version` in `apps/desktop-tauri/src-tauri/tauri.conf.json` (currently `0.2.0`).
+Pushing a tag matching `v*` runs the Windows release workflow. The tag must match `version` in `apps/desktop-tauri/src-tauri/tauri.conf.json` (currently `0.3.0`).
 
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 The workflow builds the shell with Tauri, creates an NSIS installer and a portable zip (with the example config, README, and LICENSE), and publishes them to the GitHub Release for that tag. Actions have `contents: write` permission only for this job. See [CHANGELOG.md](CHANGELOG.md) for release history and known gaps.
@@ -107,7 +107,7 @@ The Tauri shell currently does not implement the official Electron desktop's nat
 
 This project builds directly on the work of others. See [CREDITS.md](CREDITS.md) for full citations and license details. In short:
 
-- **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** (MIT, Copyright © 2026 DeepSeek) — upstream runtime, `desktop` profile, Web UI, plugin framework, docs, and DSH branding. Compatibility target: release tag `dsh-v0.4.0-rc.1`.
+- **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** (MIT, Copyright © 2026 DeepSeek) — upstream runtime, `desktop` profile, Web UI, plugin framework, docs, and DSH branding. Compatibility target: release tag `dsh-v0.4.0-rc.2`.
 - **[Tauri 2](https://github.com/tauri-apps/tauri)** (MIT OR Apache-2.0), [wry](https://github.com/tauri-apps/wry), [webview2-com](https://github.com/wravery/webview2-rs) (MIT), [windows-core](https://github.com/microsoft/windows-rs) — Rust desktop shell and WebView2 integration.
 - **Microsoft Edge WebView2 Runtime / WebView2Loader** — WebView2 runtime and loader subject to Microsoft's terms.
 - **[hjdhnx/dsh-desktop](https://github.com/hjdhnx/dsh-desktop)** — read-only architecture reference for migrating the DSH Desktop shell from Electron to Tauri + Node sidecar. No code was copied from this repository; it has no license file at the time of writing.
@@ -115,11 +115,11 @@ This project builds directly on the work of others. See [CREDITS.md](CREDITS.md)
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The DSH for Windows code and documentation in this repository are Copyright © 2026 ahillzhao-msn and contributors. DeepSeek Harness is a separate MIT-licensed project (Copyright © 2026 DeepSeek); its source is not included in this repository. Names, trademarks, and brand assets such as DSH branding and the app icon follow the upstream [BRAND_GUIDELINES.md](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/BRAND_GUIDELINES.md) and remain the property of their owners; the MIT license does not grant trademark rights.
+MIT. See [LICENSE](LICENSE). The DSH for Windows code and documentation in this repository are Copyright © 2026 ahillzhao-msn and contributors. DeepSeek Harness is a separate MIT-licensed project (Copyright © 2026 DeepSeek); its source is not included in this repository. Names, trademarks, and brand assets such as DSH branding and the app icon follow the upstream [BRAND_GUIDELINES.md](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/BRAND_GUIDELINES.md) and remain the property of their owners; the MIT license does not grant trademark rights.
 
 ## Upstream (not included in this repository)
 
 - Upstream repository: <https://github.com/deepseek-ai/deepseek-harness>
-- Compatibility target: `dsh-v0.4.0-rc.1` (`a27af8b2726eccfcbdbffc1c79b5100248bb81bc`)
-- Upstream documentation: <https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.1>
+- Compatibility target: `dsh-v0.4.0-rc.2` (`29eacede0b60be1d4943f53ab40854d55a207ffd`)
+- Upstream documentation: <https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2>
 - This project repository: <https://github.com/ahillzhao-msn/dsh-for-windows>
