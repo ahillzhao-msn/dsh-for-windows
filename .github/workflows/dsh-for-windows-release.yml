@@ -70,11 +70,10 @@ jobs:
           body: |
             Windows build of the DSH for Windows Tauri shell.
 
-            Release 0.2.0 highlights:
-            - Unified Host HTTP gateway with security, performance, and redacted logging observers.
-            - PlatformSession: the account profile is served from an authenticated platform WebView2 session; usage, top-up, and account links open in the in-app PlatformView.
-            - Startup observability (`[startup-ui]` logs), read-only Host RPC coalescing, and a single-instance guard (`DSH_TAURI_ALLOW_MULTI=1` for tests).
-            - Non-blocking host startup, plus startup optimizations for the validated 0.3.0-rc.5 runtime.
+            Release 0.3.0 highlights:
+            - Aligns the compatibility target to official DSH 0.4.0-rc.2 (npm `latest` and the official desktop stable channel; 0.4.1-alpha.1 is an alpha preview).
+            - Extends the startup optimizations (lazy agent-preset activation, deferred boot settings validation, native realpath during boot) to 0.4.0-rc.2. On a clean test home, host-ready improved from 11.96 s to 9.99 s and session data from 24.01 s to 22.87 s.
+            - Keeps the unified Host HTTP gateway, PlatformSession/PlatformView, startup observability, read-only Host RPC coalescing, and single-instance guard.
 
             Assets:
             - `DSH.for.Windows_<version>_x64-setup.exe` — NSIS installer (GitHub replaces spaces in asset names with dots)
@@ -83,8 +82,9 @@ jobs:
 
             Requirements and limitations:
             - This release contains the desktop shell only. It does not include the official DeepSeek Harness runtime, Node.js, or a DSH home/desktop profile.
-            - Validated with the official DSH 0.3.0-rc.5 desktop runtime on Windows 11 x64; compatibility target is 0.4.0-rc.1. Prepare a compatible runtime and profile from the official DeepSeek Harness release first.
+            - Validated with the official DSH 0.4.0-rc.2 desktop runtime and official bundles on Windows 11 x64; compatibility target is dsh-v0.4.0-rc.2. The previous 0.3.0-rc.5 runtime remains supported. Prepare a compatible runtime and profile from the official DeepSeek Harness release first.
             - Create a `dsh-tauri.json` next to `dsh.exe` from the example file, or set the `DSH_TAURI_*` environment variables. See `README.md` and `apps/desktop-tauri/README.md`.
+            - Third-party plugins must be updated to versions compatible with DSH 0.4.0; older homes may migrate profile/session storage on first open, so back up `DSH_HOME` first.
             - Not yet ported: native bridge (`window.dshDesktop`), desktop-host IPC/auth, in-page Electron Platform overlay (`window.dshPlatform`), tray, deep links, native dialogs, and auto-update. Installers are unsigned.
             - Independent project built for DeepSeek Harness; not affiliated with or endorsed by DeepSeek.
           files: dist/*

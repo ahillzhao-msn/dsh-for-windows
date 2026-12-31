@@ -2,6 +2,25 @@
 
 All notable changes to DSH for Windows. This project is early alpha and may change features and compatibility between minor releases.
 
+## 0.3.0 - 2026-12-31
+
+### Alignment
+
+- Aligned the compatibility target to upstream **DSH 0.4.0-rc.2** (`dsh-v0.4.0-rc.2`, commit `29eacede0b60be1d4943f53ab40854d55a207ffd`). This is the official stable-channel runtime per the desktop update manifest and npm's `latest` tag; `0.4.1-alpha.1` is an alpha-channel preview and is not targeted.
+- Validated the shell against the official DSH 0.4.0-rc.2 runtime using official desktop bundles, a cleaned test home, the authenticated platform profile route, and a default-workspace smoke session. The previous 0.3.0-rc.5 runtime remains supported.
+
+### Performance
+
+- Extended the existing startup optimizations (lazy agent-preset activation, deferred boot settings validation, native `realpath` during boot) to the validated 0.4.0-rc.2 runtime.
+- Measured on the clean 0.4.0-rc.2 test home: host ready 11.96 s -> 9.99 s, `ui-input` 16.51 s -> 14.88 s, and session data 24.01 s -> 22.87 s.
+
+### Known gaps
+
+- The remaining startup gap between renderer input-ready and session data is about 7.5-8 s on 0.4.0-rc.2. The host's remote-event and generation stream is withheld until DSH `appReady` commits; further work belongs in host readiness tracing.
+- Third-party plugins (for example LOOM and the Claude Code subagent) must be upgraded to versions compatible with DSH 0.4.0. Older homes may migrate storage on first open; back up `DSH_HOME` first.
+- Each new session still pays for an extra model call for title generation.
+- The Electron native bridge (`window.dshDesktop`), desktop-host IPC/auth, in-page Platform overlay (`window.dshPlatform`), tray, deep links, native dialogs, and auto-update are not implemented. Installers are unsigned.
+
 ## 0.2.0 - 2026-12-27
 
 ### Added
